@@ -6,11 +6,12 @@ namespace planet {
 struct SurfaceMaterial {
     std::array<float,4> weights{1,0,0,0};
     float wetness=0,backgroundWetness=0;
+    Bedding bedding{};
 };
 struct MaterialSample { Color albedo; SurfaceMaterial surface; };
 MaterialSample surfaceMaterial(const Sample& sample,Vec3 worldPosition,double upNormal,
                                double snowDepth,const GroundSample& ground,std::uint64_t seed,
-                               bool biomes=true,bool sheltered=false);
+                               bool biomes=true,bool sheltered=false,const World* geology=nullptr);
 double materialWetness(double saturation,double waterDepth);
 Color wetMaterialColor(Color dry,const SurfaceMaterial& material);
 double materialRoughness(const SurfaceMaterial& material);

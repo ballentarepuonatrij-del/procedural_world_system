@@ -146,8 +146,11 @@ World::World(Config config) : config_(config), noise_(config.seed) {
         const double azimuth = tau*randomUnit(s+1);
         const Vec3 center{std::sqrt(1-y*y)*std::cos(azimuth), y, std::sqrt(1-y*y)*std::sin(azimuth)};
         const double angle = tau*randomUnit(s+2);
-        plates_[i] = {center, east(center)*std::cos(angle)+north(center)*std::sin(angle), randomUnit(s+3)};
+        const Vec3 velocity=east(center)*std::cos(angle)+north(center)*std::sin(angle);
+        plates_[i]={center,velocity,randomUnit(s+3),cross(center,velocity)*(2+6*randomUnit(s+4)),{}};
     }
+    for(std::size_t i=0;i<plateCount;++i) for(std::size_t j=0;j<i;++j)
+        plates_[i].inverseSpan[j]=plates_[j].inverseSpan[i]=1/std::max(1e-15,length(plates_[i].center-plates_[j].center));
     for (std::size_t i=0; i<annualSolar_.size(); ++i) {
         double sum = 0;
         for (int day=0; day<96; ++day)
@@ -171,19 +174,17 @@ std::shared_ptr<const RiverNetwork> World::waterNetwork() const {
     if(cache.size()>=3) cache.erase(cache.begin());
     cache.push_back({config_,landforms,terrain,waterNetwork_});return waterNetwork_;
 }
-Relief World::rawRelief(Vec3 p) const {
-    if (!modules_.enabled(Module::Terrain)) return {};
-    p = normalized(p);
+World::PlateBlend World::plateBlend(Vec3 p,std::array<double,plateCount>& weights) const {
     double best = -2;
-    std::array<double,24> similarities{};
     for (std::size_t i=0; i<plates_.size(); ++i) {
-        similarities[i] = dot(p, plates_[i].center);
-        best = std::max(best,similarities[i]);
+        weights[i] = dot(p, plates_[i].center);
+        best = std::max(best,weights[i]);
     }
     double weight=0, squaredWeight=0, continental=0;
     Vec3 meanCenter{},meanVelocity{};
     for (std::size_t i=0; i<plates_.size(); ++i) {
-        const double w = std::exp(48*(similarities[i]-best));
+        const double w = std::exp(48*(weights[i]-best));
+        weights[i]=w;
         weight+=w; squaredWeight+=w*w; continental+=w*plates_[i].continental;
         meanCenter+=plates_[i].center*w; meanVelocity+=plates_[i].velocity*w;
     }
@@ -193,8 +194,17 @@ Relief World::rawRelief(Vec3 p) const {
     // Smooth plate mixtures avoid cracks at Voronoi triple junctions.
     const double convergence = clamp(0.45+10*dot(meanVelocity/weight,meanCenter/weight),0.0,1.0);
     const double boundary = clamp(2*(1-squaredWeight/(weight*weight)),0.0,1.0);
+    return {land,convergence,boundary,weight,meanCenter/weight};
+}
+double World::regionalUplift(Vec3 p,const PlateBlend& blend) const {
     const double ridge = 1-std::abs(noise_.fbm(p*110,4));
-    const double mountains = boundary * convergence * 6400 * ridge * ridge * land;
+    return blend.boundary*blend.convergence*6400*ridge*ridge*blend.land;
+}
+Relief World::rawRelief(Vec3 p) const {
+    if (!modules_.enabled(Module::Terrain)) return {};
+    p=normalized(p);std::array<double,plateCount> weights;
+    const auto blend=plateBlend(p,weights);const double land=blend.land;
+    const double mountains=regionalUplift(p,blend);
     const double rolling = noise_.fbm(p*900,5) * (30 + 140*land);
     // Metric wavelengths fill the gap between continental terrain and walking scale.
     // These are continuous geometric approximations, not an erosion simulation.

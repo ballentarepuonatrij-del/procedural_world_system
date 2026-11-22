@@ -2,7 +2,7 @@
 
 namespace planet {
 std::vector<MeshFace> detailMesh(const SurfaceObject& object,Vec3 origin,Vec3 up,Vec3 right,bool simple,bool leafDetail,
-                                 std::vector<Triangle>* sprayShadows) {
+                                 std::vector<Triangle>* sprayShadows,Color rockColor) {
     std::vector<MeshFace> faces;bool sheets=false;
     right=rotate(right,up,object.angle);
     const Vec3 back=cross(right,up);
@@ -237,7 +237,7 @@ std::vector<MeshFace> detailMesh(const SurfaceObject& object,Vec3 origin,Vec3 up
     }
     switch(object.kind) {
         case DetailKind::Rock:
-            mound({0,h*0.32,0},{r,h*0.68,r*0.82},{0.46f*variation,0.43f*variation,0.36f*variation},101);
+            mound({0,h*0.32,0},{r,h*0.68,r*0.82},{rockColor.r*variation,rockColor.g*variation,rockColor.b*variation},101);
             break;
         case DetailKind::Shrub:
         case DetailKind::Tree: {

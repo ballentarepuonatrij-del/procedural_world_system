@@ -15,6 +15,7 @@ inline double smoothstep(double low, double high, double x) {
     const double t = clamp((x - low) / (high - low), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
+struct Color { float r, g, b; };
 struct Vec3 {
     double x{}, y{}, z{};
     Vec3 operator+(Vec3 b) const { return {x + b.x, y + b.y, z + b.z}; }

@@ -18,7 +18,7 @@ double materialWetness(double saturation,double waterDepth) {
     return std::max(smoothstep(.48,.96,saturation),smoothstep(0,.004,waterDepth));
 }
 MaterialSample surfaceMaterial(const Sample& s,Vec3 p,double upNormal,double snowDepth,
-                               const GroundSample& ground,std::uint64_t seed,bool biomes,bool sheltered) {
+                               const GroundSample& ground,std::uint64_t seed,bool biomes,bool sheltered,const World* geology) {
     const Noise noise(seed^0x695c17ULL);
     const double patch=noise.value(p/37),grain=noise.value(p/3.7);
     const double slope=1-clamp(upNormal,0.,1.);
@@ -36,13 +36,21 @@ MaterialSample surfaceMaterial(const Sample& s,Vec3 p,double upNormal,double sno
     m.wetness=static_cast<float>(ground.available && !sheltered ? mix(background,materialWetness(ground.saturation,ground.depth),ground.weight) : background);
     const double vegetation=biomes ? smoothstep(250,1050,s.precipitation)*(1-smoothstep(3200,4800,s.elevation)) : 0;
     const Color soilColor=blend({.43f,.32f,.21f},{.24f,.34f,.18f},vegetation);
+    const double variation=1+(.10*patch+.035*grain)*(1-snow);
     Color rockColor{.43f,.44f,.43f};
-    if(s.landform==Landform::Canyon || s.landform==Landform::Plateau) rockColor={.60f,.38f,.25f};
-    else if(s.landform==Landform::Karst) rockColor={.56f,.54f,.46f};
-    const double strata=.94+.06*std::sin(s.elevation*.67+patch*2);
-    rockColor={static_cast<float>(rockColor.r*strata),static_cast<float>(rockColor.g*strata),static_cast<float>(rockColor.b*strata)};
+    if(geology && m.weights[0]>0) {
+        const auto column=geology->geology(p,s.elevation);
+        const double height=length(p)-geology->config().radius;
+        rockColor=column.rockAt(height).color;
+        m.bedding=column.bedding(height,variation);
+    } else if(!geology) {
+        if(s.landform==Landform::Canyon || s.landform==Landform::Plateau) rockColor={.60f,.38f,.25f};
+        else if(s.landform==Landform::Karst) rockColor={.56f,.54f,.46f};
+        const float strata=static_cast<float>(.94+.06*std::sin(s.elevation*.67+patch*2));
+        rockColor={rockColor.r*strata,rockColor.g*strata,rockColor.b*strata};
+    }
     const std::array<Color,4> colors{rockColor,soilColor,Color{.74f,.64f,.44f},Color{.87f,.92f,.96f}};
-    Color color{};const double variation=1+(.10*patch+.035*grain)*(1-snow);
+    Color color{};
     for(std::size_t i=0;i<4;++i) {
         color.r+=colors[i].r*m.weights[i]*static_cast<float>(variation);
         color.g+=colors[i].g*m.weights[i]*static_cast<float>(variation);

@@ -11,7 +11,7 @@ namespace planet {
 struct TerrainVertex {Vec3 position,normal;Color color;double u,v;SurfaceMaterial material{};};
 struct GridVertex {Vec3 position;float alpha;};
 struct SurfaceWaterVertex {Vec3 up,position;double altitude;bool available,river;double spacing;bool inland=false,wetland=false;double level=0;};
-struct PlantSite {SurfaceObject object;Vec3 base;double snowDepth=0;};
+struct PlantSite {SurfaceObject object;Vec3 base;double snowDepth=0;Color rockColor{.46f,.43f,.36f};};
 struct PlantMesh {
     std::vector<FoliageVertex> vertices,moving;
     std::vector<FoliageBatch> staticBatches,movingBatches;

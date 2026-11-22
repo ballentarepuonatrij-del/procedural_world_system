@@ -37,6 +37,7 @@ struct Options {
     double globalHours=0;
     std::optional<StormKind> storm;
     WeatherLayer weatherLayer=WeatherLayer::Clouds;
+    bool geologyView=false;
     bool sound=true;
     bool sky=true,shadows=true,lookAtSun=false;
     bool rivers=true,inlandWaters=true,fauna=true,deer=false;
@@ -78,7 +79,7 @@ Options parseOptions() {
         options.ice=modules.requested(Module::Ice);options.rivers=modules.requested(Module::Rivers);options.inlandWaters=modules.requested(Module::InlandWaters);options.fauna=modules.requested(Module::Fauna);options.snow=modules.requested(Module::Snow);options.phenomenaEnabled=modules.requested(Module::Phenomena);
         for(int i=1;i<argc;++i) {
             const std::wstring arg=argv[i];
-            constexpr std::array neutral{L"--settings",L"--save-dir",L"--resume",L"--no-resume",L"--no-autosave",L"--frames",L"--capture",L"--report",L"--paused",L"--audio-capture",L"--volume",L"--surface-style",L"--basic-materials",L"--basic-grass",L"--basic-foliage",L"--no-foliage-motion",L"--no-caustics",L"--no-sky",L"--no-shadows",L"--no-sound"};
+            constexpr std::array neutral{L"--settings",L"--save-dir",L"--resume",L"--no-resume",L"--no-autosave",L"--frames",L"--capture",L"--report",L"--paused",L"--audio-capture",L"--volume",L"--surface-style",L"--basic-materials",L"--basic-grass",L"--basic-foliage",L"--no-foliage-motion",L"--no-caustics",L"--no-sky",L"--no-shadows",L"--no-sound",L"--geology"};
             if(std::none_of(neutral.begin(),neutral.end(),[&](auto value){return arg==value;})) options.worldOptions=true;
             const auto next=[&]() -> std::wstring {
                 if(++i>=argc) throw std::invalid_argument("Missing command-line value");
@@ -134,6 +135,7 @@ Options parseOptions() {
                 if(used!=value.size() || !std::isfinite(options.globalHours) || options.globalHours<0 || options.globalHours>240)
                     throw std::invalid_argument("Global preview must be 0..240 hours");
             }
+            else if(arg==L"--geology") {options.weatherLayer=WeatherLayer::Geology;options.geologyView=true;}
             else if(arg==L"--weather-layer") {
                 const auto value=next();
                 if(value==L"clouds") options.weatherLayer=WeatherLayer::Clouds;
@@ -141,8 +143,9 @@ Options parseOptions() {
                 else if(value==L"wind") options.weatherLayer=WeatherLayer::Wind;
                 else if(value==L"rivers") options.weatherLayer=WeatherLayer::Rivers;
                 else if(value==L"currents") options.weatherLayer=WeatherLayer::Currents;
+                else if(value==L"geology") options.weatherLayer=WeatherLayer::Geology;
                 else if(value==L"off") options.weatherLayer=WeatherLayer::Off;
-                else throw std::invalid_argument("Layer must be clouds, pressure, wind, rivers, currents or off");
+                else throw std::invalid_argument("Layer must be clouds, pressure, wind, rivers, currents, geology or off");
             }
             else if(arg==L"--no-clouds") options.clouds=false;
             else if(arg==L"--no-water") options.water=false;
@@ -317,6 +320,7 @@ public:
             try {if(slotExists(autoSlot)) {loadGame(autoSlot);autoLoaded_=true;if(options_.paused)view_.paused=true;}}
             catch(const std::exception& error) {stateWarning_=error.what();autoSaveBlocked_=true;}
         }
+        if(options_.geologyView) view_.weatherLayer=options_.weatherLayer;
     }
     ~Application() {
         audio_.reset();
@@ -434,6 +438,13 @@ public:
         if(!options_.report.empty()) {
             std::ofstream out(options_.report);
             if(!out) throw std::runtime_error("Cannot open smoke report");
+            if(view_.weatherLayer==WeatherLayer::Geology) {
+                const auto field=observeGeology(world_,explorer_,simulation_.water,view_);
+                const auto& column=field.column;const auto& t=column.tectonics;
+                out << "geology_plate=" << t.plate << "\ngeology_boundary=" << boundaryName(t.boundary)
+                    << "\ncrust_thickness_km=" << t.thickness/1000 << "\nsurface_rock=" << rockName(column.rockAt(column.surface).rock)
+                    << "\nobserved_rock=" << rockName(column.rockAt(field.observationElevation).rock) << '\n';
+            }
             out << "terrain_async_started=" << renderer_->terrainJobs() << "\nterrain_async_uploaded=" << renderer_->terrainUploads()
                 << "\nterrain_async_discarded=" << renderer_->terrainDiscarded() << "\nterrain_spacing_m=" << renderer_->surfaceSpacing() << '\n';
             out << "shadow_async_started=" << renderer_->shadowJobs() << "\nshadow_async_uploaded=" << renderer_->shadowUploads() << '\n';
@@ -883,7 +894,14 @@ private:
         else if(key=='U') view_.waterTracers=!view_.waterTracers;
         else if(key=='L') view_.headlamp=!view_.headlamp;
         else if(key=='E') {if(view_.faunaInfo) {view_.faunaInfo=false;view_.floraInfo=true;} else if(view_.floraInfo) view_.floraInfo=false;else view_.faunaInfo=true;}
-        else if(key==VK_F3) view_.weatherLayer=static_cast<WeatherLayer>((static_cast<unsigned>(view_.weatherLayer)+1)%6);
+        else if(key=='G') {
+            if(view_.weatherLayer==WeatherLayer::Geology) view_.weatherLayer=previousMapLayer_;
+            else {previousMapLayer_=view_.weatherLayer;view_.weatherLayer=WeatherLayer::Geology;}
+        }
+        else if(key==VK_F3) {
+            if(view_.weatherLayer!=WeatherLayer::Geology) previousMapLayer_=view_.weatherLayer;
+            view_.weatherLayer=static_cast<WeatherLayer>((static_cast<unsigned>(view_.weatherLayer)+1)%static_cast<unsigned>(WeatherLayer::Count));
+        }
         else if(key==VK_F6) modalAction([&] {
             constexpr std::array tour{Phenomenon::Rainbow,Phenomenon::Halo,Phenomenon::Pillar,Phenomenon::Aurora,Phenomenon::DistantLightning,Phenomenon::Fog,Phenomenon::Dust,Phenomenon::Natural};
             visitPhenomenon(tour[phenomenonIndex_++%tour.size()]);
@@ -1022,6 +1040,7 @@ private:
         }
     }
     Options options_;
+    WeatherLayer previousMapLayer_=WeatherLayer::Clouds;
     World world_;
     Explorer explorer_;
     ViewState view_;

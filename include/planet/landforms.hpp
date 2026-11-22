@@ -14,6 +14,7 @@ struct Relief {
     bool inland=false;
 };
 Relief shapeLandforms(Vec3 unit,double radius,double seaLevel,std::uint64_t seed,double height,double mountainWeight);
+double landformProvince(Vec3 metres,std::uint64_t seed);
 struct CaveColumn {
     double floor{},ceiling{},field=-1; // elevations ASL; positive field inside the horizontal footprint
     bool valid() const { return field>0 && ceiling>floor; }

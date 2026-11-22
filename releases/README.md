@@ -1,10 +1,16 @@
-# Скачать PlanetLab 0.29.0
+# Скачать PlanetLab 0.30.0
 
-- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.29.0-win64.zip)
-- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.29.0-source.zip)
+- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.30.0-win64.zip)
+- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.30.0-source.zip)
 - [Контрольные суммы SHA-256](SHA256SUMS.txt)
 
-Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. **F7** переносит на речной берег. **P** останавливает модельное время и движение каустики воды.
+Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. Откройте глобус клавишей **Tab** и нажмите **G**, чтобы увидеть границы плит, направление их движения и мощность коры. В режиме ходьбы **G** показывает породу под ногами и разрез верхних 160 м.
+
+## Плиты, кора и выходы пород 0.30.0
+
+Запустите `PlanetLab.exe --seed 42 --landmark canyon --geology --solar-hour 12`, чтобы рассмотреть обнажение. На освещённой стене видны чередующиеся осадочные пласты. В карстовой пещере того же мира под галереей залегает известняк.
+
+![Геологическая карта семени 42 и осадочные пласты в каньоне](PlanetLab-0.30.0-geology.png)
 
 ## Речные берега и каустика 0.29.0
 
@@ -30,7 +36,7 @@
 
 [Проверки сборки](../docs/VALIDATION.md) · [Замеры производительности](../docs/PERFORMANCE.md) · [Модель деревьев](../docs/SCIENCE.md)
 
-Предыдущие версии доступны в архиве. [Windows 0.28.0](PlanetLab-0.28.0-win64.zip) · [Исходники 0.28.0](PlanetLab-0.28.0-source.zip) · [Windows 0.27.0](PlanetLab-0.27.0-win64.zip) · [Исходники 0.27.0](PlanetLab-0.27.0-source.zip) · [Windows 0.26.0](PlanetLab-0.26.0-win64.zip) · [Исходники 0.26.0](PlanetLab-0.26.0-source.zip) · [Windows 0.25.0](PlanetLab-0.25.0-win64.zip) · [Исходники 0.25.0](PlanetLab-0.25.0-source.zip) · [Windows 0.24.0](PlanetLab-0.24.0-win64.zip) · [Исходники 0.24.0](PlanetLab-0.24.0-source.zip)
+Предыдущие версии доступны в архиве. [Windows 0.29.0](PlanetLab-0.29.0-win64.zip) · [Исходники 0.29.0](PlanetLab-0.29.0-source.zip) · [Windows 0.28.0](PlanetLab-0.28.0-win64.zip) · [Исходники 0.28.0](PlanetLab-0.28.0-source.zip) · [Windows 0.27.0](PlanetLab-0.27.0-win64.zip) · [Исходники 0.27.0](PlanetLab-0.27.0-source.zip) · [Windows 0.26.0](PlanetLab-0.26.0-win64.zip) · [Исходники 0.26.0](PlanetLab-0.26.0-source.zip) · [Windows 0.25.0](PlanetLab-0.25.0-win64.zip) · [Исходники 0.25.0](PlanetLab-0.25.0-source.zip) · [Windows 0.24.0](PlanetLab-0.24.0-win64.zip) · [Исходники 0.24.0](PlanetLab-0.24.0-source.zip)
 
 ## Листва 0.26.0
 

@@ -37,7 +37,7 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
         FoliageRange range{vertices.size(),0,slot};
         double lowestShoot=object.height,highestShoot=0,shootRadius2=0;
         const bool leaves=flexible && distance<36 && result.leafVertices+4096<=maximumLeafVertices;
-        for(const auto& face:detailMesh(object,site.base,up,local(east(object.up)),simple,leaves,shadow ? &result.casters : nullptr)) {
+        for(const auto& face:detailMesh(object,site.base,up,local(east(object.up)),simple,leaves,shadow ? &result.casters : nullptr,site.rockColor)) {
             if(face.microFoliage && result.leafVertices+3>maximumLeafVertices) continue;
             const auto& t=face.triangle;const auto n=normalized(cross(t.b-t.a,t.c-t.a));
             const double cover=smoothstep(0.,.08,site.snowDepth)*smoothstep(.15,.6,dot(n,up));
@@ -202,7 +202,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                                   at(x,std::max(y-1,0)).position-at(x,std::min(y+1,rows-1)).position));
         const Vec3 worldNormal=mesh.east*v.normal.x+mesh.anchor*v.normal.y+mesh.north*v.normal.z;
         const auto material=surfaceMaterial(v.sample,v.unit*(radius+v.height-v.snow),dot(worldNormal,v.unit),
-            v.snow,v.ground,world.config().seed,world.modules().enabled(Module::Biomes),v.sheltered);
+            v.snow,v.ground,world.config().seed,world.modules().enabled(Module::Biomes),v.sheltered,&world);
         v.color=material.albedo;v.material=material.surface;
         // Grazing lines cover subpixel cells near the horizon. Fade them instead
         // of accumulating a bright, flickering band of overlapping edges.
@@ -216,7 +216,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
     }
     mesh.waterRevision=water.revision(); mesh.waterSteps=water.steps();
     const auto interpolate=[&](const Vertex& a,const Vertex& b,double t) {
-        Vertex v=a; v.unit=normalized(a.unit*(1-t)+b.unit*t); v.height=world.elevation(v.unit);
+        Vertex v=a; v.unit=normalized(a.unit*(1-t)+b.unit*t); v.height=world.elevation(v.unit);v.sample.elevation=v.height;
         const Vec3 relative=v.unit*(radius+v.height)-mesh.anchor*radius;
         v.position={dot(relative,mesh.east),dot(relative,mesh.anchor),dot(relative,mesh.north)};
         v.normal=normalized(a.normal*(1-t)+b.normal*t);
@@ -224,6 +224,9 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
         for(std::size_t i=0;i<4;++i) v.material.weights[i]=static_cast<float>(mix(a.material.weights[i],b.material.weights[i],t));
         v.material.wetness=static_cast<float>(mix(a.material.wetness,b.material.wetness,t));
         v.material.backgroundWetness=static_cast<float>(mix(a.material.backgroundWetness,b.material.backgroundWetness,t));
+        const auto& first=a.material.bedding;const auto& last=b.material.bedding;
+        v.material.bedding={static_cast<float>(mix(first.position,last.position,t)),static_cast<float>(mix(first.carbonate,last.carbonate,t)),
+                            static_cast<float>(mix(first.brightness,last.brightness,t))};
         v.u=mix(a.u,b.u,t); v.v=mix(a.v,b.v,t); v.gridAlpha=static_cast<float>(mix(a.gridAlpha,b.gridAlpha,t));
         v.cavity=cave ? cave->column(v.unit) : CaveColumn{}; return v;
     };
@@ -287,8 +290,8 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                     for(const auto index:{std::size_t{0},i,i+1}) {
                         const auto& v=polygon[index]; const auto p=point(v);
                         const double height=side==2 ? v.cavity.floor : v.cavity.ceiling;
-                        const float shade=static_cast<float>(0.83+0.12*std::sin(height*1.5)+0.05*std::sin(height*5));
-                        mesh.caves.push_back({p,normal,{0.51f*shade,0.47f*shade,0.38f*shade},v.u,v.v,SurfaceMaterial{{1,0,0,0},.08f,.08f}});
+                        const auto column=world.geology(v.unit,v.sample.elevation);
+                        mesh.caves.push_back({p,normal,column.rockAt(height).color,v.u,v.v,SurfaceMaterial{{1,0,0,0},.08f,.08f,column.bedding(height)}});
                     }
 
                 }
@@ -342,7 +345,11 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                 const auto pack=water.snow.sample(object.up);
                 snow=pack.available && pack.weight==1 ? pack.depth : water.snow.depth(object.up,world.sample(object.up,seconds));
             }
-            mesh.plants.push_back({object,base,snow});
+            PlantSite site{object,base,snow};
+            if(object.kind==DetailKind::Rock) {
+                const auto column=world.geology(object.up);site.rockColor=column.rockAt(column.surface).color;
+            }
+            mesh.plants.push_back(site);
         }
     }
     if(aboveGround<80 && minimumStep<=8) {

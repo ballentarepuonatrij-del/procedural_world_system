@@ -60,7 +60,9 @@ void walkTo(Explorer& explorer,const World& world,Vec3 target,const Hydrology* w
 #include "water_view_tests.hpp"
 #include "ice_tests.hpp"
 #include "caustic_tests.hpp"
+#include "geology_tests.hpp"
 void registerTests() {
+    registerGeologyTests();
     registerFoliageTests();
     registerIceTests();
     registerCausticTests();

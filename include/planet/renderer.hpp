@@ -22,10 +22,6 @@
 
 namespace planet {
 enum class SurfaceStyle { Natural, Grid, Wireframe };
-enum class WeatherLayer { Clouds, Pressure, Wind, Rivers, Currents, Off };
-inline const char* weatherLayerName(WeatherLayer layer) {
-    switch(layer) { case WeatherLayer::Clouds:return "clouds";case WeatherLayer::Pressure:return "pressure";case WeatherLayer::Wind:return "wind";case WeatherLayer::Rivers:return "rivers";case WeatherLayer::Currents:return "currents";default:return "off"; }
-}
 inline const char* surfaceStyleName(SurfaceStyle style) {
     switch(style) {
         case SurfaceStyle::Grid: return "grid";
@@ -53,6 +49,11 @@ struct ViewState {
     double phenomenonEpoch=0;
     GlobeCamera globeCamera;
 };
+struct FieldGeology {
+    GeologyColumn column;
+    double observationElevation;
+};
+FieldGeology observeGeology(const World& world,const Explorer& explorer,const Hydrology& water,const ViewState& view);
 bool globeHudHit(const ViewState& view,int x,int y);
 struct RenderTimings {
     double terrain=0,plants=0,shadowBuild=0,shadows=0,water=0,rivers=0,weather=0,sky=0,fauna=0,snow=0,phenomena=0,grass=0,optics=0,foliage=0;
@@ -142,6 +143,7 @@ private:
     void advanceUpload(const Flora& flora);
     void discardUpload();
     void buildGlobe(const World& world,double seconds);
+    void drawGeologyGlobe(const World& world);
     void buildObjects(const World& world,const Flora& flora);
     void adoptObjects(PlantMesh mesh,const Flora& flora,GLuint staticFirst,GLuint movingFirst);
     void drawSky(const World& world,const Explorer& explorer,const ViewState& view);
@@ -186,6 +188,8 @@ private:
     std::uint64_t waterRevision_=0,waterSteps_=0,snowRevision_=0;
     Vec3 anchor_{1,0,0}, east_{0,0,1}, north_{0,1,0};
     double lastTerrainTime_=-1e30, lastGlobeTime_=-1e30;
+    GLuint geologyGlobe_=0;
+    std::optional<Config> geologyConfig_;
     double terrainStep_=2, terrainEyeHeight_=0;
     bool dirty_=true, globeDirty_=true;
     std::future<SceneMesh> terrainJob_;

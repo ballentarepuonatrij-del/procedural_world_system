@@ -1,6 +1,7 @@
 #pragma once
 #include "planet/math.hpp"
 #include "planet/landforms.hpp"
+#include "planet/geology.hpp"
 #include <array>
 #include <string_view>
 #include <memory>
@@ -61,7 +62,6 @@ constexpr double permanentIceTemperature=263.15;
 std::string_view biomeName(Biome biome);
 bool forestBiome(Biome biome);
 std::optional<Biome> forestType(std::string_view name);
-struct Color { float r, g, b; };
 struct Sample {
     double elevation{};
     double temperature{};
@@ -80,6 +80,7 @@ class RiverNetwork;
 class LandscapeAtlas;
 class World {
 public:
+    static constexpr std::size_t plateCount=24;
     explicit World(Config config = {});
     const Config& config() const { return config_; }
     Modules& modules() { return modules_; }
@@ -90,6 +91,9 @@ public:
     std::shared_ptr<const LandscapeAtlas> landscape() const;
     double surface(Vec3 unit) const;
     Relief relief(Vec3 unit) const;
+    Tectonics tectonics(Vec3 unit) const;
+    GeologyColumn geology(Vec3 unit) const;
+    GeologyColumn geology(Vec3 unit,double groundElevation) const;
     std::optional<CaveSite> caveSite(Vec3 unit,double reach=650,bool requireEnabled=true) const;
     Landmark findLandmark(Landform type,Vec3 around) const;
     Landmark findCoast() const;
@@ -106,11 +110,15 @@ private:
     Relief rawRelief(Vec3 unit) const;
     double equilibriumTemperature(double annualSun) const;
     Sample evaluate(Vec3 unit, double seconds, bool annualMean) const;
-    struct Plate { Vec3 center; Vec3 velocity; double continental; };
+    struct Plate {Vec3 center,velocity;double continental;Vec3 spin;std::array<double,plateCount> inverseSpan;};
+    struct PlateBlend {double land,convergence,boundary,weight;Vec3 meanCenter;};
+    PlateBlend plateBlend(Vec3 unit,std::array<double,plateCount>& weights) const;
+    Tectonics plateMotion(Vec3 unit,const PlateBlend& blend,const std::array<double,plateCount>& weights) const;
+    double regionalUplift(Vec3 unit,const PlateBlend& blend) const;
     Config config_;
     Modules modules_;
     Noise noise_;
-    std::array<Plate, 24> plates_{};
+    std::array<Plate,plateCount> plates_{};
     std::array<double, 181> annualSolar_{};
     mutable std::optional<std::uint64_t> caveCacheId_;
     mutable std::optional<CaveSite> caveCache_;

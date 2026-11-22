@@ -1,5 +1,6 @@
 #include "planet/state.hpp"
 #include "planet/file_io.hpp"
+#include "planet/globe_camera.hpp"
 #include <bit>
 #include <chrono>
 #include <cstring>
@@ -72,7 +73,7 @@ public:
     static void fields(Archive& a,SaveMetadata& v) {a(v.savedAt,v.seed,v.latitude,v.longitude,v.seconds);check(v.savedAt<=32503680000ULL,"Invalid saved timestamp");check(std::abs(v.latitude)<=90 && std::abs(v.longitude)<=180 && std::abs(v.seconds)<=1e12,"Invalid saved location or time");}
     static void fields(Archive& a,SessionState& v) {
         a(v.seconds,v.timeScale,v.phenomenonEpoch,v.paused,v.globe,v.help,v.headlamp,v.windTracers,v.waterTracers,v.floraInfo,v.faunaInfo,v.weatherLayer,v.phenomenon,v.globeOutward,v.globeUp);
-        check(std::abs(v.seconds)<=1e12 && std::abs(v.phenomenonEpoch)<=1e12 && v.timeScale>=1 && v.timeScale<=86400 && v.weatherLayer<6,"Invalid saved session");
+        check(std::abs(v.seconds)<=1e12 && std::abs(v.phenomenonEpoch)<=1e12 && v.timeScale>=1 && v.timeScale<=86400 && v.weatherLayer<static_cast<unsigned>(WeatherLayer::Count),"Invalid saved session");
         unit(v.globeOutward);unit(v.globeUp);check(std::abs(dot(v.globeOutward,v.globeUp))<1e-6,"Invalid saved globe camera");
     }
     static void fields(Archive& a,PlantState& v) {a(v.ageDays,v.size,v.foliage,v.stage,v.generation);}

@@ -143,7 +143,7 @@ Renderer::Renderer(HDC dc,bool proceduralMaterials,bool grassShaders,bool foliag
 Renderer::~Renderer() {
     discardSunUpload();if(sunChunks_) glDeleteLists(sunChunks_,sunChunksCount_);
     discardUpload();if(terrainChunks_) glDeleteLists(terrainChunks_,terrainChunksCount_);
-    glDeleteLists(terrain_,1); glDeleteLists(globe_,1);
+    glDeleteLists(terrain_,1); glDeleteLists(globe_,1);if(geologyGlobe_) glDeleteLists(geologyGlobe_,1);
     glDeleteLists(terrainGrid_,1);
     if(localPlantLists_) glDeleteLists(localPlantLists_,localPlantListCount_);
     glDeleteLists(caves_,1);glDeleteLists(grass_,1);
@@ -329,6 +329,56 @@ void Renderer::buildGlobe(const World& world,double seconds) {
         glEnd();
     }
     glEndList(); lastGlobeTime_=seconds; globeDirty_=false;
+}
+FieldGeology observeGeology(const World& world,const Explorer& explorer,const Hydrology& water,const ViewState& view) {
+    const auto position=view.globe ? view.globeCamera.outward : explorer.up();
+    const auto column=world.geology(position);
+    double top=column.surface;
+    if(!view.globe) {
+        top=water.ground(world,position,column.surface);
+        if(explorer.underground()) {
+            if(const auto cave=world.caveSite(position)) {
+                const auto passage=cave->column(position);
+                if(passage.valid()) top=passage.floor;
+            }
+        }
+    }
+    return {column,top};
+}
+void Renderer::drawGeologyGlobe(const World& world) {
+    if(geologyConfig_==world.config()) {glCallList(geologyGlobe_);return;}
+    if(!geologyGlobe_) geologyGlobe_=glGenLists(1);
+    if(!geologyGlobe_) throw std::runtime_error("Cannot allocate geology globe");
+    constexpr int rows=144,columns=288;
+    struct Vertex {Vec3 up;Color color;};
+    std::array<Vertex,columns> previous{},row{};
+    std::array<Vec3,World::plateCount> centres{};
+    glNewList(geologyGlobe_,GL_COMPILE);
+    for(int y=0;y<=rows;++y) {
+        const double lat=-pi/2+pi*y/rows;
+        for(int x=0;x<columns;++x) {
+            const auto p=direction(lat,tau*x/columns);const auto field=world.tectonics(p);
+            row[x]={p,tectonicMapColor(field)};centres[field.plate-1]+=p*std::cos(lat);
+        }
+        if(y) {
+            const auto emit=[](const Vertex& v) {glColor3f(v.color.r,v.color.g,v.color.b);glVertex3d(v.up.x,v.up.y,v.up.z);};
+            glBegin(GL_TRIANGLE_STRIP);
+            for(int x=0;x<=columns;++x) {emit(row[x%columns]);emit(previous[x%columns]);}
+            glEnd();
+        }
+        previous.swap(row);
+    }
+    glLineWidth(2);glColor3f(.10f,.13f,.16f);glBegin(GL_LINES);
+    const auto vertex=[](Vec3 point) {const auto p=normalized(point)*1.003;glVertex3d(p.x,p.y,p.z);};
+    for(const auto center:centres) {
+        if(length(center)<1e-8) continue;
+        const auto p=normalized(center);const auto step=world.tectonics(p).velocity*.013;
+        if(length(step)<.003) continue;
+        const auto side=cross(p,step)*.19,tip=p+step;
+        vertex(p);vertex(tip);vertex(tip);vertex(p+step*.67+side);vertex(tip);vertex(p+step*.67-side);
+    }
+    glEnd();glLineWidth(1);glEndList();
+    geologyConfig_=world.config();glCallList(geologyGlobe_);
 }
 void Renderer::drawSky(const World& world,const Explorer& explorer,const ViewState& view) {
     DrawTimer timer{timings_.sky};
@@ -627,16 +677,17 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
     glLightfv(GL_LIGHT0,GL_DIFFUSE,sunColor);
     if(view.globe) {
         grassDraw_.visibility=0;grassPainter_.draw(grass_,grassField_,grassDraw_);grassPlayer_.reset();grassActors_.clear();
-        if(globeDirty_ || std::abs(view.seconds-lastGlobeTime_)>3600) buildGlobe(world,view.seconds);
+        const bool geology=view.weatherLayer==WeatherLayer::Geology;
+        if(!geology && (globeDirty_ || std::abs(view.seconds-lastGlobeTime_)>3600)) buildGlobe(world,view.seconds);
         perspective(GlobeCamera::fov,static_cast<double>(view.width)/view.height,0.1,20);
         camera(view.globeCamera.outward*GlobeCamera::distance,-view.globeCamera.outward,view.globeCamera.up);
         const GLfloat light[]{static_cast<float>(sun.sunDirection.x),static_cast<float>(sun.sunDirection.y),static_cast<float>(sun.sunDirection.z),0};
         glLightfv(GL_LIGHT0,GL_POSITION,light);
         const GLfloat ambient[]{0.006f,0.010f,0.018f,1};
         glLightModelfv(GL_LIGHT_MODEL_AMBIENT,ambient);
-        glDisable(GL_FOG); glCallList(globe_); glDisable(GL_LIGHTING);
-        drawGlobalWeather(simulation.global,view);
-        drawGlobalWater(world,view);
+        glDisable(GL_FOG);
+        if(geology) {glDisable(GL_LIGHTING);drawGeologyGlobe(world);}
+        else {glCallList(globe_);glDisable(GL_LIGHTING);drawGlobalWeather(simulation.global,view);drawGlobalWater(world,view);}
         const Vec3 marker=explorer.up()*1.004;
         glPointSize(7); glColor3f(0.6f,1.0f,0.7f); glBegin(GL_POINTS); glVertex3d(marker.x,marker.y,marker.z); glEnd();
         // Sparse meridians: geographic orientation, drawn above the planet surface.
@@ -1251,7 +1302,17 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
     text(41,80,"PROCEDURAL FIELD OBSERVATORY",muted);
     text(41,98,"SEED " + std::to_string(world.config().seed) + "  /  " + (view.globe ? "ORBIT" : "SURFACE"),mint);
     const auto localIce=liquidAt(world,&water,&simulation.motion,explorer.up()).ice;
-    if(explorer.underground()) {
+    const bool geology=view.weatherLayer==WeatherLayer::Geology;
+    std::optional<FieldGeology> field;
+    if(geology) {
+        field=observeGeology(world,explorer,water,view);
+        const auto& t=field->column.tectonics;
+        rect(22,120,292,111,panel,.92f);
+        text(40,143,std::string(view.globe ? "CENTRE / " : "")+"PLATE "+std::to_string(t.plate)+" / "+std::string(boundaryName(t.boundary)),mint);
+        text(40,165,std::string(crustName(t.crust))+" crust   "+fixed(t.thickness/1000,1)+" km",white);
+        text(40,187,"BEDROCK   "+std::string(rockName(field->column.rockAt(field->observationElevation).rock)),white);
+        text(40,213,"Plate speed "+fixed(length(t.velocity),1)+" cm/yr",muted);
+    } else if(explorer.underground()) {
         rect(22,120,292,111,panel,0.88f);
         text(40,143,"UNDERGROUND / KARST",mint);
         text(40,165,"L headlamp: "+std::string(view.headlamp ? "ON" : "OFF"),white);
@@ -1295,7 +1356,22 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
     }
     const auto liquid=liquidAt(world,&water,&simulation.motion,explorer.up());
     const auto river=world.modules().enabled(Module::Rivers) ? world.waterNetwork()->sample(explorer.up()) : RiverSample{};
-    if(view.globe) {
+    if(field) {
+        rect(22,238,292,120,panel,.92f);
+        if(view.globe) {
+            text(40,259,"CRUST AND PLATE MOTION",mint);
+            text(40,280,"Thin crust (blue) / thick (ochre)",white);
+            int i=0;
+            for(auto b:{PlateBoundary::Convergent,PlateBoundary::Divergent,PlateBoundary::Transform}) {
+                const float y=291+19.f*static_cast<float>(i++);rect(40,y,13,5,boundaryColor(b),1);
+                text(61,y+6,std::string(boundaryName(b)),white);
+            }
+        } else {
+            text(40,259,"ROCK PROFILE / UPPER 160 m",mint);
+            for(int i=0;i<40;++i) rect(40,267+2.f*static_cast<float>(i),32,2,field->column.rockAt(field->observationElevation-4*i-2).color,1);
+            for(int i=0;i<3;++i) text(85,280+31.f*static_cast<float>(i),std::to_string(i*80)+" m   "+std::string(rockName(field->column.rockAt(field->observationElevation-i*80).rock)),white);
+        }
+    } else if(view.globe) {
         rect(22,238,292,120,panel,.90f);
         text(40,259,"PLANET MAP / "+std::string(weatherLayerName(view.weatherLayer)),mint);
         const bool waterLayer=view.weatherLayer==WeatherLayer::Rivers || view.weatherLayer==WeatherLayer::Currents;
@@ -1386,14 +1462,14 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(w-340,h-164,"CTRL down      WHEEL flight speed",white);
         text(w-340,h-143,"F5 save  F9 load  CTRL+S seed",white);
         text(w-340,h-122,"F6 atmosphere / HOME landing",white);
-        text(w-340,h-101,"F7 rivers  X forests  J mountains",muted);
+        text(w-340,h-101,"F7 rivers  X forests  J rocks  G geology",muted);
         text(w-340,h-80,"F4 lakes F10 coast F11 deer F12 snow",mint);
     }
-    if(!view.globe) {
+    if(!view.globe || geology) {
         const float cx=w/2,cy=h/2;
         rect(cx-7,cy,5,1,white,0.7f); rect(cx+3,cy,5,1,white,0.7f);
         rect(cx,cy-7,1,5,white,0.7f); rect(cx,cy+3,1,5,white,0.7f);
-        text(cx-50,38,"AZ " + fixed(std::fmod(degrees(explorer.heading())+360,360),0) + " deg",white);
+        if(!view.globe) text(cx-50,38,"AZ " + fixed(std::fmod(degrees(explorer.heading())+360,360),0) + " deg",white);
     }
     text(w/2-80,60,!world.modules().enabled(Module::Sound) ? "SOUND OFF" :
         (!view.audioAvailable ? "SOUND / NO DEVICE" : "SOUND "+fixed(view.volume*100,0)+"%"),muted);

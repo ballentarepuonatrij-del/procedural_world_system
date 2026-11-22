@@ -25,10 +25,13 @@ std::string_view landformName(Landform type) {
     constexpr std::array<std::string_view,14> names{"Lowland","Mountains","Plateau","Canyon","Gorge","Karst caves","Wetland","Pond","Lake","Bay","Coastal cliff","Sand spit","Sea grotto","Mountain valley"};
     return names.at(static_cast<std::size_t>(type));
 }
+double landformProvince(Vec3 metres,std::uint64_t seed) {
+    return Noise(seed^0x6e0109ULL).value(metres/90000+Vec3{27,14,93});
+}
 Relief shapeLandforms(Vec3 p,double radius,double seaLevel,std::uint64_t seed,double height,double mountainWeight) {
     const Noise noise(seed^0x6e0109ULL); const Vec3 m=p*radius;
     const double dry=smoothstep(seaLevel+50,seaLevel+450,height);
-    const double province=noise.value(m/90000+Vec3{27,14,93});
+    const double province=landformProvince(m,seed);
     const double plateau=smoothstep(-0.05,0.25,province)*dry;
     const double alpine=clamp(mountainWeight+smoothstep(-0.25,0.15,-province)*0.65,0.0,1.0)*dry;
     const double bend=noise.fbm(m/14000+Vec3{83,21,4},3);

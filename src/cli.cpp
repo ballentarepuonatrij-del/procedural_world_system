@@ -41,6 +41,7 @@ int main(int argc, char** argv) {
         double audioSeconds=10,volume=.55;
         bool audioDurationSet=false,soundEnabled=true;
         bool sample = false,coast=false;
+        bool geologyOutput=false;double rockDepth=0;
         bool riverOutput=false,riversEnabled=true,inlandEnabled=true;std::optional<planet::RiverKind> riverSite;
         bool deer=false,faunaEnabled=true,snowEnabled=true;std::optional<double> faunaSeconds,snowSeconds;
         std::optional<planet::SnowExperiment> snowSite;
@@ -57,6 +58,11 @@ int main(int argc, char** argv) {
                 const auto [end,error] = std::from_chars(value.data(),value.data()+value.size(),config.seed);
                 if (error != std::errc{} || end != value.data()+value.size()) throw std::invalid_argument("Invalid seed");
             } else if (arg == "--sample") { lat = number(next()); lon = number(next()); sample = true; }
+            else if(arg=="--geology") geologyOutput=true;
+            else if(arg=="--rock-depth") {
+                geologyOutput=true;rockDepth=number(next());
+                if(rockDepth<0 || rockDepth>80000) throw std::invalid_argument("Rock sampling depth must be 0..80000 metres below ground");
+            }
             else if(arg=="--rivers") riverOutput=true;
             else if(arg=="--snow") {
                 snowSite=planet::snowExperiment(next());
@@ -140,6 +146,7 @@ int main(int argc, char** argv) {
                 std::cout << "planet_cli [--seed uint64] [--sample latitude longitude] [--day days_since_perihelion] [--map world.ppm] [--weather 0..3600_seconds] [--water 0..3600_seconds] [--rain-mm-h 0..200] [--landmark cave|canyon|mountains|valley|gorge|wetland|pond|lake|bay|cliff|spit|grotto] [--coast] [--wind-m-s 0..40] [--flora] [--grove] [--young-flora] [--grow-days 0..365250]\n";
                 std::cout << "Global weather: [--storm cyclone|hurricane|thunderstorm] [--global-hours 0..240] [--no-global-weather]\n";
                 std::cout << "Global water: [--rivers] [--river stream|river|major] [--no-rivers] [--no-inland-waters]\n";
+                std::cout << "Geology: [--geology] [--rock-depth 0..80000_metres] [--geology --map plates.ppm]\n";
                 std::cout << "Flowering: [--meadow] [--flora-day days_since_perihelion]\n";
                 std::cout << "Forests: [--forest jungle|temperate|taiga|mixed]; highlands: --landmark mountains|valley\n";
                 std::cout << "Atmosphere: [--phenomenon natural|rainbow|halo|pillar|aurora|lightning|fog|dust] [--no-phenomena]\n";
@@ -261,6 +268,18 @@ int main(int argc, char** argv) {
                       << ",\n  \"water_depth_m\": " << s.waterDepth
                       << ",\n  \"wetness\": " << s.wetness
                       << ",\n  \"biome\": \"" << planet::biomeName(s.biome) << '"';
+            if(geologyOutput) {
+                const auto c=world.geology(location,s.elevation);const auto& t=c.tectonics;
+                std::cout << ",\n  \"geology\": {\"plate_id\": " << t.plate << ", \"neighbor_id\": " << t.neighbor
+                          << ", \"boundary\": \"" << planet::boundaryName(t.boundary) << "\", \"boundary_distance_km\": " << t.boundaryDistance/1000
+                          << ", \"east_cm_per_year\": " << planet::dot(t.velocity,planet::east(location))
+                          << ", \"north_cm_per_year\": " << planet::dot(t.velocity,planet::north(location))
+                          << ", \"boundary_closing_cm_per_year\": " << t.closing << ", \"boundary_shear_cm_per_year\": " << t.shear
+                          << ", \"crust\": \"" << planet::crustName(t.crust) << "\", \"crust_thickness_km\": " << t.thickness/1000
+                          << ", \"moho_elevation_m\": " << c.moho() << ", \"sedimentary_cover_m\": " << c.sedimentThickness()
+                          << ", \"surface_rock\": \"" << planet::rockName(c.rockAt(c.surface).rock)
+                          << "\", \"depth_m\": " << rockDepth << ", \"rock\": \"" << planet::rockName(c.rockAt(c.surface-rockDepth).rock) << "\"}";
+            }
             if(iceMode || phenomenon || !phenomenaEnabled) {
                 const double altitude=world.surface(location)+1.75;
                 const auto forcing=planet::phenomenaForcing(world,*model,location,altitude,finalTime,phenomenon.value_or(planet::Phenomenon::Natural),totalDuration);
@@ -419,11 +438,14 @@ int main(int argc, char** argv) {
             file << "P6\n" << width << ' ' << height << "\n255\n";
             for (int y=0; y<height; ++y) for (int x=0; x<width; ++x) {
                 const auto p = planet::direction(planet::pi/2-(y+0.5)*planet::pi/height,(x+0.5)*planet::tau/width-planet::pi);
-                const auto s = world.sample(p,finalTime);
-                auto color = world.color(s);
-                if (s.ocean) {
-                    const double depth = planet::clamp(-s.elevation/5000,0.0,1.0);
-                    color = {0.03f,static_cast<float>(0.32-0.19*depth),static_cast<float>(0.43-0.19*depth)};
+                planet::Color color;
+                if(geologyOutput) color=planet::tectonicMapColor(world.tectonics(p));
+                else {
+                    const auto s=world.sample(p,finalTime);color=world.color(s);
+                    if(s.ocean) {
+                        const double depth=planet::clamp(-s.elevation/5000,0.0,1.0);
+                        color={0.03f,static_cast<float>(0.32-0.19*depth),static_cast<float>(0.43-0.19*depth)};
+                    }
                 }
                 const unsigned char rgb[]{static_cast<unsigned char>(planet::clamp(color.r,0.0f,1.0f)*255),
                                           static_cast<unsigned char>(planet::clamp(color.g,0.0f,1.0f)*255),
@@ -431,7 +453,7 @@ int main(int argc, char** argv) {
                 file.write(reinterpret_cast<const char*>(rgb),3);
             }
             if (!file) throw std::runtime_error("Map write failed");
-            std::cerr << "Wrote 1024 x 512 biome map: " << mapPath << '\n';
+            std::cerr << "Wrote 1024 x 512 " << (geologyOutput ? "tectonic" : "biome") << " map: " << mapPath << '\n';
         }
         return 0;
     } catch (const std::exception& error) {

@@ -57,6 +57,7 @@ Atmosphere standardAtmosphere(double altitude, double seaTemperature = 288.15,
                               double gravity = standardGravity);
 
 enum class Biome { Ocean, Ice, Tundra, Desert, Grassland, Forest, Rainforest, Rock, Wetland, Freshwater, Beach, BorealForest, TemperateRainforest, AlpineMeadow };
+constexpr double permanentIceTemperature=263.15;
 std::string_view biomeName(Biome biome);
 bool forestBiome(Biome biome);
 std::optional<Biome> forestType(std::string_view name);
@@ -93,6 +94,8 @@ public:
     Landmark findLandmark(Landform type,Vec3 around) const;
     Landmark findCoast() const;
     double annualInsolation(double latitudeRadians) const;
+    double referenceTemperature(Vec3 unit,double elevation) const;
+    double annualRainfall(Vec3 unit) const;
     Sample sample(Vec3 unit, double seconds) const;
     Sample climatology(Vec3 unit) const; // Annual energy-balance habitat, independent of view time.
     Color color(const Sample& sample) const;
@@ -101,6 +104,7 @@ private:
     friend class RiverNetwork;
     friend class LandscapeAtlas;
     Relief rawRelief(Vec3 unit) const;
+    double equilibriumTemperature(double annualSun) const;
     Sample evaluate(Vec3 unit, double seconds, bool annualMean) const;
     struct Plate { Vec3 center; Vec3 velocity; double continental; };
     Config config_;

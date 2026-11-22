@@ -1022,9 +1022,12 @@ void Renderer::drawGlobalWater(const World& world,const ViewState& view) {
         if(view.weatherLayer==WeatherLayer::Rivers && world.modules().enabled(Module::Rivers)) {
             for(const auto& reach:atlas->reaches()) {
                 const float amount=static_cast<float>(clamp(std::log1p(reach.points.back().discharge)/10,0.,1.));
-                glColor3f(.08f,.38f+.35f*amount,.66f+.32f*amount);glBegin(GL_LINE_STRIP);
-                for(std::size_t i=0;i<reach.points.size();i+=3) vertex(reach.points[i].up);
-                vertex(reach.points.back().up);glEnd();
+                glColor3f(.08f,.38f+.35f*amount,.66f+.32f*amount);
+                for(const auto& [first,last]:reach.surface) {
+                    glBegin(GL_LINE_STRIP);
+                    for(auto i=first;i<last;i+=3) vertex(reach.points[i].up);
+                    vertex(reach.points[last].up);glEnd();
+                }
             }
         } else if(view.weatherLayer==WeatherLayer::Currents && world.modules().enabled(Module::Ocean) && world.modules().enabled(Module::WaterMotion) && world.modules().enabled(Module::Wind)) {
             glBegin(GL_LINES);

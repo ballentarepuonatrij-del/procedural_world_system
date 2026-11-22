@@ -12,6 +12,36 @@ void registerCausticTests() {
         const auto before=map.intensity();map.update(sun,12,1,false,42);require(before==map.intensity(),"Paused time is deterministic");map.update(sun,12.4,1,false,42);require(before!=map.intensity(),"Water pattern animates");
         map.update(sun,12,1,true,42);const auto frozen=map.intensity();map.update(sun,200,1,true,42);require(frozen==map.intensity(),"Frozen optical surface stays stationary");
     });
+    test("caustics","Water and ice make distinct irregular fields for each planet",[] {
+        constexpr int n=CausticMap::size;const auto sun=normalized(Vec3{.3,.2,1});CausticMap map;
+        for(bool frozen:{false,true}) {
+            map.update(sun,0,1,frozen,42);const auto a=map.intensity();
+            map.update(sun,0,1,frozen,119);const auto b=map.intensity();
+            double energyA=0,energyB=0;
+            for(int i=0;i<n*n;++i) {energyA+=std::pow(a[i]-1,2);energyB+=std::pow(b[i]-1,2);}
+            require(energyA>0 && energyB>0,"Both maps contain contrast");
+            for(int y=0;y<n;y+=2) for(int x=0;x<n;x+=2) {
+                double same=0,other=0;
+                for(int j=0;j<n;++j) for(int i=0;i<n;++i) {
+                    const auto shifted=((j+y)%n)*n+(i+x)%n;
+                    const double value=a[j*n+i]-1;same+=value*(a[shifted]-1);other+=value*(b[shifted]-1);
+                }
+                if(std::hypot(std::min(x,n-x),std::min(y,n-y))>10)
+                    require(same/energyA<.6,"No strongly repeating sublattice of highlights");
+                require(other/std::sqrt(energyA*energyB)<.6,"Changing the world changes more than a translation");
+            }
+            map.update(sun,0,1,frozen,42);require(map.intensity()==a,"Returning to a seed restores every ray");
+        }
+        const auto ice=map.intensity();map.update(sun,0,1,false,42);const auto water=map.intensity();
+        require(water!=ice,"Ice and liquid have distinct optical surfaces at rest");
+        const auto change=[&](double time) {
+            map.update(sun,time,1,false,42);double error=0;
+            for(int i=0;i<n*n;++i) error+=std::pow(map.intensity()[i]-water[i],2);
+            return error;
+        };
+        const double small=change(.02),large=change(.8);
+        require(small>0 && small<.03*large,"Small time steps move existing highlights continuously");
+    });
     test("caustics","Night dry ground deep water mud and opaque ice suppress caustics",[] {
         CausticMap map;map.update({0,0,-1},0,1,false,1);for(auto value:map.intensity()) near(value,0,0,"No sunlight at night");
         near(causticTransmission(-1,1,0,1),0,0,"Above water");near(causticTransmission(30,1,0,1),0,0,"Deep water");near(causticTransmission(2,0,0,1),0,0,"Opaque lid");near(causticTransmission(2,1,0,0),0,0,"Night");

@@ -13,14 +13,14 @@ template<class T> T entry(const char* name) {
 }
 constexpr const char* vertexShader=R"GLSL(#version 120
 uniform mat3 worldBasis,waterBasis;
-uniform vec3 origin,waterOrigin,opticalOrigin;
+uniform vec3 origin,waterOrigin,opticalOrigin,causticOrigin;
 uniform vec4 waterGrid;
-uniform float radius,sunEnabled,lampEnabled;
+uniform float radius,sunEnabled,lampEnabled,causticStrength;
 varying vec3 texPosition,worldNormal,eyePosition,eyeNormal,illumination;
 varying vec4 weights;
 varying vec2 waterUV;
 varying float backgroundWetness;
-varying vec3 opticalPosition;
+varying vec4 causticReceiver;
 void main() {
     // Match fixed-function shadow volumes exactly, including depth rounding.
     gl_Position=ftransform();
@@ -37,7 +37,16 @@ void main() {
     worldNormal=worldBasis*gl_Normal;
     texPosition=(worldBasis*gl_Vertex.xyz+origin)/8.0;
     vec3 hyd=waterBasis*gl_Vertex.xyz+waterOrigin;
-    opticalPosition=waterBasis*gl_Vertex.xyz+opticalOrigin;
+    causticReceiver=vec4(0.0);
+    if(causticStrength>0.001) {
+        vec3 bed=waterBasis*gl_Vertex.xyz+opticalOrigin;
+        causticReceiver.w=bed.z+dot(bed.xy,bed.xy)/(2.0*radius);
+        // The long waves vary slowly across a terrain triangle. Interpolate
+        // their bend and sample the fine refracted pattern per fragment.
+        vec3 p=texPosition+causticOrigin,angle=p*(6.2831853/128.0);
+        causticReceiver.xyz=p+0.57*sin(5.0*angle.yzx+3.0*angle.zxy-4.0*angle)
+                             +0.29*sin(7.0*angle.zxy-5.0*angle.yzx+2.0*angle+1.7);
+    }
     waterUV=((hyd.xy/max(hyd.z,1.0)*radius-waterGrid.xy)*waterGrid.z+0.5)/waterGrid.w;
     weights=gl_MultiTexCoord1;
     backgroundWetness=gl_MultiTexCoord2.x;
@@ -47,14 +56,18 @@ void main() {
 constexpr const char* fragmentShader=R"GLSL(#version 120
 uniform sampler2D patterns,moisture,waterOptics,causticMap;
 uniform vec4 opticalRange;
-uniform vec3 opticalSun;
-uniform float radius,causticStrength;
+uniform vec3 opticalSun,causticAxes;
+uniform float causticStrength;
 uniform float sunEnabled,lampEnabled,fogMode,waterEnabled,detailStrength;
 varying vec3 texPosition,worldNormal,eyePosition,eyeNormal,illumination;
 varying vec4 weights;
 varying vec2 waterUV;
 varying float backgroundWetness;
-varying vec3 opticalPosition;
+varying vec4 causticReceiver;
+float transmittedFlux(vec2 uv,float cover) {
+    vec4 flux=texture2D(causticMap,uv);
+    return mix(flux.r,flux.a,cover);
+}
 void main() {
     vec4 w=max(weights,vec4(0.0));w/=max(dot(w,vec4(1.0)),0.001);
     float distanceToEye=length(eyePosition);
@@ -83,14 +96,16 @@ void main() {
     if(causticStrength>0.001 && sunEnabled>0.5 && distanceToEye<180.0 &&
        waterUV.x>0.0 && waterUV.y>0.0 && waterUV.x<1.0 && waterUV.y<1.0) {
         vec4 water=texture2D(waterOptics,waterUV);
-        float height=opticalPosition.z+dot(opticalPosition.xy,opticalPosition.xy)/(2.0*radius);
-        float depth=opticalRange.x+water.r*opticalRange.y-height;
+        float depth=opticalRange.x+water.r*opticalRange.y-causticReceiver.w;
         if(water.a>0.8 && depth>0.0 && depth<24.0) {
             vec2 border=min(waterUV*64.0-0.5,63.5-waterUV*64.0);
             float fade=smoothstep(0.0,4.0,min(border.x,border.y))*(1.0-smoothstep(100.0,180.0,distanceToEye));
-            vec2 coord=(opticalPosition.xy-opticalSun.xy*depth)/8.0;
-            vec4 flux=texture2D(causticMap,coord);
-            float contrast=mix(flux.r,flux.a,water.g)*8.0-1.0;
+            vec3 p=causticReceiver.xyz-opticalSun*(depth/8.0);
+            float flux=0.0;
+            if(causticAxes.x>0.0) flux+=causticAxes.x*transmittedFlux(p.yz,water.g);
+            if(causticAxes.y>0.0) flux+=causticAxes.y*transmittedFlux(p.zx,water.g);
+            if(causticAxes.z>0.0) flux+=causticAxes.z*transmittedFlux(p.xy,water.g);
+            float contrast=flux*8.0-1.0;
             float transmission=smoothstep(0.0,0.12,depth)*(1.0-smoothstep(12.0,24.0,depth))*exp(-depth*0.10)*water.b;
             float light=max(dot(normalize(eyeNormal),normalize(gl_LightSource[0].position.xyz)),0.0);
             color+=albedo*gl_LightSource[0].diffuse.rgb*light*contrast*0.9*transmission*fade*smoothstep(0.8,1.0,water.a)*causticStrength;
@@ -132,11 +147,12 @@ struct TerrainMaterials::Impl {
     bool waterDirty=true;
     std::uint64_t wetSteps=0,wetRevision=0,wetSeed=0;
     Vec3 wetAnchor{};double wetX=0,wetZ=0;
-    std::array<GLint,15> uniforms{};
+    std::array<GLint,17> uniforms{};
     GLuint opticsTexture=0,causticTexture=0;GLint previousOptics=0,previousCaustic=0;
     CausticMap waterRays,iceRays;WaterOpticsMap optics;
     Vec3 lastSun{},iceSun{};double lastTime=-1e30,lastRoughness=-1;
     std::uint64_t opticalUpdates=0;bool opticsActive=false,iceMapReady=false;
+    std::optional<std::uint64_t> opticalSeed;
     ~Impl() {if(program) deleteProgram(program);for(auto id:{texture,wetTexture,opticsTexture,causticTexture}) if(id) glDeleteTextures(1,&id);}
     void setup() {
         if(!createShader || !shaderSource || !compile || !deleteShader || !link || !use || !deleteProgram || !shaderStatus || !programStatus || !createProgram || !attach || !location || !integer || !real || !vector3 || !vector4 || !matrix || !active || !coord) return;
@@ -152,7 +168,7 @@ struct TerrainMaterials::Impl {
         GLint previous=0;glGetIntegerv(0x8B8D,&previous);use(program);
         integer(location(program,"patterns"),0);integer(location(program,"moisture"),1);
         integer(location(program,"waterOptics"),2);integer(location(program,"causticMap"),3);
-        constexpr std::array names{"worldBasis","waterBasis","origin","waterOrigin","waterGrid","radius","sunEnabled","lampEnabled","fogMode","waterEnabled","detailStrength","opticalOrigin","opticalRange","opticalSun","causticStrength"};
+        constexpr std::array names{"worldBasis","waterBasis","origin","waterOrigin","waterGrid","radius","sunEnabled","lampEnabled","fogMode","waterEnabled","detailStrength","opticalOrigin","opticalRange","opticalSun","causticStrength","causticOrigin","causticAxes"};
         for(std::size_t i=0;i<names.size();++i) uniforms[i]=location(program,names[i]);
         use(static_cast<GLuint>(previous));
         glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
@@ -226,18 +242,28 @@ void TerrainMaterials::prepare(const World& world,const Hydrology& water,Vec3 an
     const double strength=caustics && p.optics.wet && altitude<p.optics.levelBase+p.optics.levelRange+220 ? detailStrength*smoothstep(.05,.3,localSun.z) : 0;
     p.opticsActive=strength>.001;p.real(p.uniforms[14],static_cast<float>(strength));
     p.vector4(p.uniforms[12],static_cast<float>(p.optics.levelBase),static_cast<float>(p.optics.levelRange),0,0);
-    const auto ray=refractLight(-localSun,{0,0,1},1,1.333);
-    setVector(p.uniforms[13],ray.z<-.001 ? Vec3{ray.x/-ray.z,ray.y/-ray.z,0} : Vec3{});
+    if(p.opticsActive) {
+        const auto ray=refractLight(-localSun,{0,0,1},1,1.333);
+        setVector(p.uniforms[13],ray.z<-.001 ? (he*ray.x+hn*ray.y)/-ray.z : Vec3{});
+        const Vec3 origin=anchor*world.config().radius,material=materialOrigin(origin);
+        const auto phase=[](double full,double small) {return (std::remainder(full,1024.)-small)/CausticMap::tile;};
+        setVector(p.uniforms[15],{phase(origin.x,material.x),phase(origin.y,material.y),phase(origin.z,material.z)});
+        const auto weight=[](double n) {const double n2=n*n,n4=n2*n2;return std::max(0.,n4*n4-.006);};
+        const Vec3 axes{weight(anchor.x),weight(anchor.y),weight(anchor.z)};
+        setVector(p.uniforms[16],axes/(axes.x+axes.y+axes.z));
+    }
     const double roughness=motion.enabled() ? clamp(.55+length(motion.forcingWind())*.06,.55,1.4) : 0;
     const bool lightChanged=length(localSun-p.lastSun)>.001;
-    if(p.opticsActive && (std::abs(motion.seconds()-p.lastTime)>=.05 || lightChanged || roughness!=p.lastRoughness || (p.optics.hasIce && !p.iceMapReady))) {
+    const bool seedChanged=p.opticalSeed!=world.config().seed;
+    if(seedChanged) p.iceMapReady=false;
+    if(p.opticsActive && (seedChanged || std::abs(motion.seconds()-p.lastTime)>=.05 || lightChanged || roughness!=p.lastRoughness || (p.optics.hasIce && !p.iceMapReady))) {
         p.waterRays.update(localSun,motion.seconds(),roughness,false,world.config().seed);
         if(p.optics.hasIce && (!p.iceMapReady || length(localSun-p.iceSun)>.001)) {p.iceRays.update(localSun,0,1,true,world.config().seed);p.iceMapReady=true;p.iceSun=localSun;}
         std::array<unsigned char,64*64*2> pixels{};
         for(std::size_t i=0;i<64*64;++i) {pixels[2*i]=static_cast<unsigned char>(std::lround(clamp(p.waterRays.intensity()[i]/8.,0.,1.)*255));pixels[2*i+1]=static_cast<unsigned char>(std::lround(clamp(p.iceRays.intensity()[i]/8.,0.,1.)*255));}
         GLint binding=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);glBindTexture(GL_TEXTURE_2D,p.causticTexture);
         glTexSubImage2D(GL_TEXTURE_2D,0,0,0,64,64,GL_LUMINANCE_ALPHA,GL_UNSIGNED_BYTE,pixels.data());glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(binding));
-        p.lastTime=motion.seconds();p.lastSun=localSun;p.lastRoughness=roughness;++p.opticalUpdates;
+        p.opticalSeed=world.config().seed;p.lastTime=motion.seconds();p.lastSun=localSun;p.lastRoughness=roughness;++p.opticalUpdates;
     }
     p.use(static_cast<GLuint>(previous));
 }

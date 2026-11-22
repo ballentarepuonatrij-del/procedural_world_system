@@ -1,10 +1,18 @@
-# Скачать PlanetLab 0.28.0
+# Скачать PlanetLab 0.29.0
 
-- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.28.0-win64.zip)
-- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.28.0-source.zip)
+- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.29.0-win64.zip)
+- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.29.0-source.zip)
 - [Контрольные суммы SHA-256](SHA256SUMS.txt)
 
-Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. Клавиша **F8** переносит на луг с кустарниками. Туда также можно попасть командой `PlanetLab.exe --meadow`. Клавиша **P** ставит время на паузу.
+Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. **F7** переносит на речной берег. **P** останавливает модельное время и движение каустики воды.
+
+## Речные берега и каустика 0.29.0
+
+На мелководье свет собирается в изгибающиеся полосы разной ширины. У жидкой воды рисунок движется, под прозрачным льдом он сохраняет форму при неподвижном солнце. На сравнении показан один пруд при одинаковых камере и освещении.
+
+![Вид на пруд сверху и на дно под прозрачным льдом, сравнение версий 0.28 и 0.29](PlanetLab-0.29.0-caustics.png)
+
+Реки заканчиваются у берега моря. На ледовых полях открытые русла скрыты. В старых сохранениях исправляются местные русла, морская вода и снежный покров. Запустите `PlanetLab.exe --seed 42 --river river`, чтобы попасть к реке шириной 16 м на лугу. Параметр `--river major` перенесёт на лесной берег реки шириной около 101 м.
 
 ## Ветвистые кустарники 0.28.0
 
@@ -22,7 +30,7 @@
 
 [Проверки сборки](../docs/VALIDATION.md) · [Замеры производительности](../docs/PERFORMANCE.md) · [Модель деревьев](../docs/SCIENCE.md)
 
-Предыдущие версии доступны в архиве. [Windows 0.27.0](PlanetLab-0.27.0-win64.zip) · [Исходники 0.27.0](PlanetLab-0.27.0-source.zip) · [Windows 0.26.0](PlanetLab-0.26.0-win64.zip) · [Исходники 0.26.0](PlanetLab-0.26.0-source.zip) · [Windows 0.25.0](PlanetLab-0.25.0-win64.zip) · [Исходники 0.25.0](PlanetLab-0.25.0-source.zip) · [Windows 0.24.0](PlanetLab-0.24.0-win64.zip) · [Исходники 0.24.0](PlanetLab-0.24.0-source.zip)
+Предыдущие версии доступны в архиве. [Windows 0.28.0](PlanetLab-0.28.0-win64.zip) · [Исходники 0.28.0](PlanetLab-0.28.0-source.zip) · [Windows 0.27.0](PlanetLab-0.27.0-win64.zip) · [Исходники 0.27.0](PlanetLab-0.27.0-source.zip) · [Windows 0.26.0](PlanetLab-0.26.0-win64.zip) · [Исходники 0.26.0](PlanetLab-0.26.0-source.zip) · [Windows 0.25.0](PlanetLab-0.25.0-win64.zip) · [Исходники 0.25.0](PlanetLab-0.25.0-source.zip) · [Windows 0.24.0](PlanetLab-0.24.0-win64.zip) · [Исходники 0.24.0](PlanetLab-0.24.0-source.zip)
 
 ## Листва 0.26.0
 

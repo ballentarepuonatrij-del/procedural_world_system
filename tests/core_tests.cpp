@@ -227,6 +227,44 @@ void registerTests() {
             for(std::size_t i=1;i<p.size();++i) {require(p[i].level<=p[i-1].level+1e-9 && p[i].along>p[i-1].along,"Downhill flow and positive reach length");require(p[i].width>0 && p[i].depth>0,"Finite wet cross section");}
         }
     });
+    test("rivers","Open river beds exclude the polar sea and perennial mountain ice",[] {
+        Config config;config.seed=7;World polar(config);
+        const auto marine=direction(radians(78.0553678582141),radians(-13.2177866472239));
+        const auto sea=liquidAt(polar,nullptr,nullptr,marine);
+        require(polar.naturalElevation(marine)<-1000 && sea.ocean && !sea.river,"Polar water has ocean salinity and currents");
+        require(!polar.waterNetwork()->sample(marine).channel && polar.waterNetwork()->nearby(marine,200).empty(),"No freshwater valley or surface strip among ice floes");
+        World mountain;const auto glacier=direction(radians(36.026269804077),radians(108.625664436709));
+        require(mountain.climatology(glacier).biome==Biome::Ice && !mountain.waterNetwork()->sample(glacier).channel,"A former false alpine river remains glaciated");
+        near(mountain.elevation(glacier),mountain.naturalElevation(glacier),1e-6,"Uncut glacier bed");
+        require(!liquidAt(mountain,nullptr,nullptr,glacier).present && mountain.waterNetwork()->nearby(glacier,200).empty(),"No exposed water on the glacier");
+    });
+    test("rivers","Coastal freshwater reaches end at the natural shoreline",[] {
+        World w;const auto atlas=w.waterNetwork();unsigned mouths=0;
+        for(std::size_t i=0;i<atlas->reaches().size();++i) {
+            const auto& reach=atlas->reaches()[i];
+            if(!std::isfinite(reach.mouth) || reach.surface.empty()) continue;
+            const auto [first,last]=reach.surface.back();
+            require(first<last && reach.points[last].along<=reach.mouth+.1,"No exposed interval downstream of the mouth");
+            if(std::abs(reach.points[last].along-reach.mouth)>.1) continue;
+            const auto p=atlas->point(i,last-1,1);
+            near(w.naturalElevation(p.up),w.config().seaLevel,.5,"Surface terminates on the detailed coast");
+            near(p.level,w.config().seaLevel,.002,"Freshwater stage meets sea level");++mouths;
+        }
+        require(mouths>50,"Numerous genuine coastal outlets are exercised");
+    });
+    test("rivers","River visits find dry habitable banks while desert channels remain reachable",[] {
+        for(auto seed:{42,119}) {
+            Config c;c.seed=seed;World w(c);const auto atlas=w.waterNetwork();const auto site=atlas->find(RiverKind::River,w.findLand());
+            const auto bank=w.climatology(site.bank);
+            require((bank.biome==Biome::Grassland || forestBiome(bank.biome)) && !liquidAt(w,nullptr,nullptr,site.bank).present,"Ordinary river visit starts on meadow or forest land");
+            require(atlas->sample(site.center).wet && std::abs(site.width-16)<2,"Selected channel has the expected width");
+        }
+        World w;const auto p=direction(radians(29.8047126772148),radians(-29.708618827691));
+        require(w.annualRainfall(p)<280 && w.waterNetwork()->sample(p).wet,"A river fed upstream can still cross arid land");
+        Config cold=w.config();cold.solarConstant=650;World frozen(cold);
+        require(!frozen.waterNetwork()->sample(p).channel,"A different reference climate has its own exposure atlas");
+        require(std::ranges::all_of(frozen.waterNetwork()->reaches(),[](const auto& r){return r.surface.empty();}),"A fully glaciated planet has no exposed reaches");
+    });
     test("rivers","Manning sections carry the requested volume and bound fast flow",[] {
         for(double q:{.02,.1,1.,30.,500.,20000.}) for(double slope:{.00002,.001,.02}) {
             const auto s=riverSection(q,slope);near(.8*s.width*s.depth*s.speed,q,q*1e-12,"Q equals area times mean speed");require(s.speed<=6.000001,"Bounded channel speed");

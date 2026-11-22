@@ -155,6 +155,7 @@ public:
         const auto p=state->explorer.up();check(std::abs(degrees(latitude(p))-meta.latitude)<1e-7 && std::abs(degrees(longitude(p))-meta.longitude)<1e-7,"Inconsistent saved observer");
         state->simulation.motion.circulation_=state->simulation.motion.globalFlow_ ? state->world.waterNetwork() : nullptr;
         if(format==1) state->simulation.water.restoreLegacyIce(state->world);
+        state->simulation.water.restoreRiverGeometry(state->world);
         return state;
     }
 };

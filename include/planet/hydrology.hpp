@@ -100,6 +100,7 @@ private:
     IceForcing iceForcing(const World& world,const Weather& weather,int x,int z,const Orbit& sun) const;
     void advanceIceField(const World& world,double seconds,std::span<const IceForcing> forcing);
     void restoreLegacyIce(const World& world);
+    void restoreRiverGeometry(const World& world);
     Config config_;
     Vec3 anchor_,east_,north_;
     int originX_=-resolution/2,originZ_=-resolution/2;

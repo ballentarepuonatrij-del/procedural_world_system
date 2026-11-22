@@ -4,6 +4,16 @@
 #include <stdexcept>
 
 namespace planet {
+namespace {
+// Bit 4 tracks the Rivers switch in all format-2 saves. Bit 16 records that
+// cached ground and snow already use the exposed portions of those rivers.
+constexpr unsigned riverBit=4,updatedRiverGeometry=16;
+unsigned waterGeometry(const World& world) {
+    const auto& m=world.modules();
+    return (m.enabled(Module::Landforms) ? 1U : 0U)|(m.enabled(Module::Caves) ? 2U : 0U)|
+        (m.enabled(Module::Rivers) ? riverBit : 0U)|(m.enabled(Module::InlandWaters) ? 8U : 0U)|updatedRiverGeometry;
+}
+}
 double inertialDischarge(double old,double bedA,double bedB,double waterA,double waterB,
                          double roughness,double spacing,double dt,double gravity,double stress) {
     const double headA=bedA+waterA,headB=bedB+waterB;
@@ -161,7 +171,7 @@ RunoffExchange RunoffGrid::advance(double seconds,std::span<const double> rain,d
 }
 Hydrology::Hydrology(const World& world,Vec3 observer,double solarSeconds) : snow(world,observer,solarSeconds),config_(world.config()),anchor_(normalized(observer)),
     east_(east(anchor_)),north_(north(anchor_)),grid_(resolution,spacing,config_.gravity) {
-    geometryMask_=(world.modules().enabled(Module::Landforms) ? 1U : 0U)|(world.modules().enabled(Module::Caves) ? 2U : 0U)|(world.modules().enabled(Module::Rivers) ? 4U : 0U)|(world.modules().enabled(Module::InlandWaters) ? 8U : 0U);
+    geometryMask_=waterGeometry(world);
     const auto climate=world.climatology(anchor_);
     iceReferenceAir_=world.sample(anchor_,solarSeconds).temperature;if(!std::isfinite(iceReferenceAir_)) iceReferenceAir_=273.15;iceReferenceLevel_=std::max(config_.seaLevel,world.elevation(anchor_));
     climateWetness_=clamp(climate.precipitation/1800,0.0,1.0);
@@ -173,6 +183,43 @@ Hydrology::Hydrology(const World& world,Vec3 observer,double solarSeconds) : sno
     totals_.initialWaterM3=grid_.waterVolume(); totals_.initialSolidKg=grid_.solidMass();iceTotals_.initialM3=grid_.frozenVolume();
     for(std::uint64_t i=0;i<320;++i) tracers_.push_back({0,0,0,1,hash64(config_.seed^i^0x57eaULL)});
     synchronize(world,observer);
+}
+void Hydrology::restoreRiverGeometry(const World& world) {
+    if(geometryMask_&updatedRiverGeometry) return;
+    snow.restoreRiverGeometry(world);
+    geometryMask_|=updatedRiverGeometry;
+    if(!(geometryMask_&riverBit)) return;
+    // A suspended grid may have been saved with its modules switched off.
+    // Recover the geometry it will resume with, including any cached cells.
+    World reference=world;auto& modules=reference.modules();
+    modules.set(Module::Terrain,true);modules.set(Module::Rivers,true);
+    modules.set(Module::Landforms,(geometryMask_&1)!=0);modules.set(Module::Caves,(geometryMask_&2)!=0);
+    modules.set(Module::InlandWaters,(geometryMask_&8)!=0);
+    const double waterBefore=grid_.waterVolume(),solidBefore=grid_.solidMass(),iceBefore=grid_.frozenVolume();
+    const auto restore=[&](GroundCell& c,int x,int z) {
+        const auto fresh=makeCell(reference,x,z);
+        const bool changedType=c.sea!=fresh.sea || c.reservoir!=fresh.reservoir || c.masked!=fresh.masked;
+        const double rock=fresh.rock+fresh.initialSoil-c.initialSoil;
+        if(!changedType && std::abs(c.rock-rock)<1e-7 && (!c.reservoir ||
+           (std::abs(c.reservoirLevel-fresh.reservoirLevel)<1e-7 && std::abs(c.flowSpeed-fresh.flowSpeed)<1e-7))) return false;
+        c.rock=rock;c.sea=fresh.sea;c.masked=fresh.masked;c.reservoir=fresh.reservoir;
+        c.flowSpeed=fresh.flowSpeed;c.reservoirLevel=fresh.reservoirLevel;
+        c.vegetation=fresh.vegetation;c.roughness=fresh.roughness;c.conductivity=fresh.conductivity;
+        if(changedType) {c.ice=fresh.ice;c.water=0;}
+        else if(c.reservoir || c.sea) {
+            const double level=c.sea ? config_.seaLevel : c.reservoirLevel;
+            c.ice.frozen=std::min(c.ice.frozen,std::max(0.,level-c.bed()));
+        }
+        return true;
+    };
+    for(int z=0;z<resolution;++z) for(int x=0;x<resolution;++x) {
+        if(!restore(grid_.cells[static_cast<std::size_t>(z*resolution+x)],originX_+x,originZ_+z)) continue;
+        const auto e=static_cast<std::size_t>(z*(resolution+1)+x),n=static_cast<std::size_t>(z*resolution+x);
+        grid_.eastFlow[e]=grid_.eastFlow[e+1]=0;grid_.northFlow[n]=grid_.northFlow[n+resolution]=0;
+    }
+    for(auto& [key,c]:cache_) restore(c,key.first,key.second);
+    totals_.domainWaterM3+=grid_.waterVolume()-waterBefore;totals_.domainSolidKg+=grid_.solidMass()-solidBefore;
+    iceTotals_.domainM3+=grid_.frozenVolume()-iceBefore;++revision_;
 }
 GroundCell Hydrology::makeCell(const World& world,int x,int z) const {
     const Vec3 p=directionAt(x*spacing,z*spacing);
@@ -244,7 +291,7 @@ void Hydrology::synchronize(const World& world,Vec3 observer) {
         iceEnabled_=nextIce;++revision_;
     }
     if(!enabled_ && !iceEnabled_) return;
-    const unsigned geometry=(world.modules().enabled(Module::Landforms) ? 1U : 0U)|(world.modules().enabled(Module::Caves) ? 2U : 0U)|(world.modules().enabled(Module::Rivers) ? 4U : 0U)|(world.modules().enabled(Module::InlandWaters) ? 8U : 0U);
+    const unsigned geometry=waterGeometry(world);
     if(geometry!=geometryMask_) {
         const double beforeWater=grid_.waterVolume(),beforeSolid=grid_.solidMass(),beforeIce=grid_.frozenVolume();
         for(int z=0;z<resolution;++z) for(int x=0;x<resolution;++x) {

@@ -41,6 +41,7 @@ struct SnowAtmosphere {SnowForcing forcing;double fraction=0,large=0,fallingMmH=
 struct SnowParticle {Vec3 up;double altitude=0,radius=0,opacity=0;bool coarse=false,blowing=false;};
 class Snow {
     friend class StateCodec;
+    friend class Hydrology;
 public:
     static constexpr int resolution=32;
     static constexpr double spacing=8,extent=resolution*spacing;
@@ -73,6 +74,7 @@ public:
     double cellZ(int z) const {return (originZ_+z)*spacing;}
 private:
     SnowCell makeCell(const World& world,int x,int z) const;
+    void restoreRiverGeometry(const World& world);
     void move(const World& world,Vec3 observer,int x,int z,bool reset);
     Config config_;
     Vec3 anchor_,east_,north_;

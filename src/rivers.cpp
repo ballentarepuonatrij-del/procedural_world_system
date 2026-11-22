@@ -9,10 +9,16 @@ namespace {
 constexpr double minimumSlope=2e-5;
 int wrap(int x,int n) {return (x%n+n)%n;}
 double distance(Vec3 a,Vec3 b,double radius) {return length(a-b)*radius;}
-double referenceRain(Vec3 p,std::uint64_t seed) {
-    const double lat=std::abs(degrees(latitude(p)));
-    return (120+2100*std::exp(-std::pow(lat/16,2))+1000*std::exp(-std::pow((lat-52)/17,2)))*
-        (.75+.5*Noise(seed).value(p*18));
+RiverPoint interpolate(const RiverPoint& a,const RiverPoint& b,double t) {
+    RiverPoint p;p.up=normalized(a.up*(1-t)+b.up*t);p.left=normalized(a.left*(1-t)+b.left*t);
+    p.level=mix(a.level,b.level,t);p.discharge=mix(a.discharge,b.discharge,t);p.width=std::max(1.2,4.5*std::pow(p.discharge,.45));
+    // Interpolating wetted area keeps Q/A between the endpoint speeds.
+    p.depth=mix(a.width*a.depth,b.width*b.depth,t)/p.width;p.along=mix(a.along,b.along,t);return p;
+}
+Vec3 meander(const RiverPoint& p,double end,double phase,double radius) {
+    const double taper=smoothstep(0,500,p.along)*(1-smoothstep(end-500,end,p.along));
+    const double amplitude=clamp(p.width*.7,3.0,90.0)*taper,wavelength=400+p.width*18;
+    return normalized(p.up+p.left*(amplitude*std::sin(tau*p.along/wavelength+phase)/radius));
 }
 }
 RiverSection riverSection(double q,double slope,double n) {
@@ -47,7 +53,7 @@ RiverNetwork::RiverNetwork(const World& world) : base_(world) {
         node.up=direction(-pi/2+pi*(y+.5)/rows,-pi+tau*(x+.5)/columns);
         node.elevation=base_.naturalElevation(node.up);node.ocean=node.elevation<=sea;
         node.area=radius*radius*tau/columns*(std::sin(-pi/2+pi*(y+1)/rows)-std::sin(-pi/2+pi*y/rows));
-        node.runoff=node.ocean ? 0 : referenceRain(node.up,config.seed)*.001*.32*node.area/config.year;
+        node.runoff=node.ocean ? 0 : base_.annualRainfall(node.up)*.001*.32*node.area/config.year;
         node.discharge=node.runoff;totalRunoff_+=node.runoff;
         if(node.elevation<lowest) {lowest=node.elevation;lowestId=id;}
         if(node.ocean) {node.filled=sea;node.level=sea;visited[static_cast<std::size_t>(id)]=true;queue.emplace(sea,id);}
@@ -112,13 +118,57 @@ RiverNetwork::RiverNetwork(const World& world) : base_(world) {
             const auto section=riverSection(points[j].discharge,slope);
             points[j].width=section.width;points[j].depth=section.depth;
             points[j].left=normalized(cross(points[j].up,points[after].up-points[before].up));
-            if(j+1<points.size()) {
-                const auto key=bin(normalized(points[j].up+points[j+1].up));
-                buckets_[key[1]*binsX+key[0]].push_back(segments_.size());segments_.push_back({ri,j});
-            }
         }
+        indexSurface(ri);
     }
     buildCirculation();
+}
+double RiverNetwork::surfaceMargin(Vec3 up,double h) const {
+    // Both clearances are in metres. Classify the undisturbed land, before
+    // carving a valley could turn an ice field or seabed into a warm river.
+    return std::min(h-base_.config().seaLevel,(base_.referenceTemperature(up,h)-permanentIceTemperature)/.0065);
+}
+void RiverNetwork::indexSurface(std::size_t ri) {
+    auto& reach=reaches_[ri];const auto& knots=reach.points;const auto& config=base_.config();
+    const double phase=tau*randomUnit(config.seed+reach.node),end=knots.back().along;
+    struct Probe {RiverPoint p;double coast,margin;};
+    const auto probe=[&](RiverPoint p) {
+        const auto up=meander(p,end,phase,config.radius);const double h=base_.naturalElevation(up);
+        return Probe{p,h-config.seaLevel,surfaceMargin(up,h)};
+    };
+    std::vector<RiverPoint> points;points.reserve(knots.size());points.push_back(knots.front());
+    auto previous=probe(knots.front());std::size_t start=0;
+    for(std::size_t j=1;j<knots.size();++j) {
+        if(std::isfinite(reach.mouth)) {points.push_back(knots[j]);continue;}
+        const auto next=probe(knots[j]);
+        const bool close=std::min(std::abs(previous.margin),std::abs(next.margin))<240 || previous.margin*next.margin<=0;
+        const int steps=close ? std::max(1,static_cast<int>(std::ceil((next.p.along-previous.p.along)/180))) : 1;
+        for(int i=1;i<=steps;++i) {
+            const auto current=i==steps ? next : probe(interpolate(knots[j-1],knots[j],static_cast<double>(i)/steps));
+            if((previous.margin>0)!=(current.margin>0)) {
+                auto lo=previous,hi=current;
+                while(hi.p.along-lo.p.along>.1) {
+                    const auto mid=probe(interpolate(lo.p,hi.p,.5));
+                    if((mid.margin>0)==(lo.margin>0)) lo=mid;else hi=mid;
+                }
+                const auto& edge=lo.margin>0 ? lo : hi;
+                if(edge.p.along>points.back().along) points.push_back(edge.p);
+                const auto boundary=points.size()-1;
+                if(previous.margin>0) {if(start<boundary) reach.surface.emplace_back(start,boundary);}
+                else start=boundary;
+                if(current.coast<=0) reach.mouth=edge.p.along;
+            }
+            if(current.coast<=0) {reach.mouth=std::min(reach.mouth,current.p.along);break;}
+            previous=current;
+        }
+        if(knots[j].along>points.back().along) points.push_back(knots[j]);
+    }
+    if(!std::isfinite(reach.mouth) && previous.margin>0 && start+1<points.size()) reach.surface.emplace_back(start,points.size()-1);
+    reach.points=std::move(points);
+    for(const auto& [first,last]:reach.surface) for(auto j=first;j<last;++j) {
+        const auto key=bin(normalized(reach.points[j].up+reach.points[j+1].up));
+        buckets_[key[1]*binsX+key[0]].push_back(segments_.size());segments_.push_back({ri,j});
+    }
 }
 std::array<int,2> RiverNetwork::bin(Vec3 p) const {
     return {wrap(static_cast<int>(std::floor((longitude(p)+pi)*binsX/tau)),binsX),clamp(static_cast<int>(std::floor((latitude(p)+pi/2)*binsY/pi)),0,binsY-1)};
@@ -133,16 +183,10 @@ std::vector<std::size_t> RiverNetwork::candidates(Vec3 up,double radius) const {
     return found;
 }
 RiverPoint RiverNetwork::point(std::size_t reach,std::size_t segment,double t) const {
-    const auto& points=reaches_.at(reach).points;const auto& a=points.at(segment);const auto& b=points.at(segment+1);
-    RiverPoint p;p.up=normalized(a.up*(1-t)+b.up*t);p.left=normalized(a.left*(1-t)+b.left*t);
-    p.level=mix(a.level,b.level,t);p.discharge=mix(a.discharge,b.discharge,t);p.width=std::max(1.2,4.5*std::pow(p.discharge,.45));
-    // Interpolate wetted area, not depth: Q/A stays between endpoint speeds.
-    p.depth=mix(a.width*a.depth,b.width*b.depth,t)/p.width;p.along=mix(a.along,b.along,t);
-    // Continuous, modest channel meanders. End taper keeps every confluence joined.
-    const double taper=smoothstep(0,500,p.along)*(1-smoothstep(points.back().along-500,points.back().along,p.along));
-    const double amplitude=clamp(p.width*.7,3.0,90.0)*taper,wavelength=400+p.width*18;
-    const double phase=tau*randomUnit(base_.config().seed+reaches_[reach].node);
-    p.up=normalized(p.up+p.left*(amplitude*std::sin(tau*p.along/wavelength+phase)/base_.config().radius));return p;
+    const auto& route=reaches_.at(reach);const auto& points=route.points;
+    auto p=interpolate(points.at(segment),points.at(segment+1),t);
+    p.up=meander(p,points.back().along,tau*randomUnit(base_.config().seed+route.node),base_.config().radius);
+    p.level=std::min(p.level,base_.config().seaLevel+.01*std::max(0.,route.mouth-p.along));return p;
 }
 RiverSample RiverNetwork::sample(Vec3 up,double natural) const {
     // Atlases are immutable and shared by the simulation and mesh worker.
@@ -153,12 +197,17 @@ RiverSample RiverNetwork::sample(Vec3 up,double natural) const {
     if(cache.identity==cacheIdentity_ && up.x==cache.up.x && up.y==cache.up.y && up.z==cache.up.z &&
        (!std::isfinite(natural) || natural==cache.natural)) return cache.sample;
     RiverSample best;double score=1e30;const double radius=base_.config().radius;
+    bool checkedSurface=false;
     for(const auto id:candidates(up,8000)) {
         const auto s=segments_[id];const auto& pts=reaches_[s.reach].points;const auto& a=pts[s.point];const auto& b=pts[s.point+1];
         const auto delta=b.up-a.up;double t=clamp(dot(up-a.up,delta)/dot(delta,delta),0.0,1.0);
         const double approximateDistance=distance(up,normalized(a.up*(1-t)+b.up*t),radius);
         if(approximateDistance>6100) continue;
-        if(!std::isfinite(natural)) natural=base_.naturalElevation(up);
+        if(!checkedSurface) {
+            if(!std::isfinite(natural)) natural=base_.naturalElevation(up);
+            if(surfaceMargin(up,natural)<=0) break;
+            checkedSurface=true;
+        }
         const double valleyBound=std::min(6000.,std::max(45.,std::max(a.width,b.width)*2+std::max(std::abs(natural-a.level),std::abs(natural-b.level))*4));
         if(approximateDistance>valleyBound+100) continue;
         // Project onto the curved centreline, not just its straight skeleton.
@@ -167,8 +216,8 @@ RiverSample RiverNetwork::sample(Vec3 up,double natural) const {
             const auto derivative=(hi.up-lo.up)/(std::min(1.,t+.002)-std::max(0.,t-.002));
             t=clamp(t+dot(up-p.up,derivative)/std::max(1e-20,dot(derivative,derivative)),0.0,1.0);
         }
-        const auto p=point(s.reach,s.point,t);const double away=distance(up,p.up,radius);if(away>6000) continue;
-        if(!std::isfinite(natural)) natural=base_.naturalElevation(up);
+        const auto p=point(s.reach,s.point,t);const double away=distance(up,p.up,radius);
+        if(away>6000 || p.level<=base_.config().seaLevel+.02) continue;
         const double valley=std::min(6000.,std::max(45.,p.width*2+std::abs(natural-p.level)*4));
         if(away>valley) continue;
         const double bottom=p.level-p.depth*(1-smoothstep(.3*p.width,.5*p.width,away));
@@ -191,20 +240,32 @@ std::vector<std::pair<std::size_t,std::size_t>> RiverNetwork::nearby(Vec3 up,dou
 }
 RiverSite RiverNetwork::find(RiverKind kind,Vec3 near) const {
     const double target=kind==RiverKind::Stream ? 1.8 : kind==RiverKind::River ? 16 : 100;
+    const double desiredQ=std::pow(target/4.5,1/.45);
     double best=1e30;RiverSite site;bool found=false;
     for(std::size_t r=0;r<reaches_.size();++r) {
         const auto& reach=reaches_[r];const auto& pts=reach.points;
-        for(std::size_t j=0;j+1<pts.size();j+=std::max<std::size_t>(1,pts.size()/12)) {
-            const double desiredQ=std::pow(target/4.5,1/.45);
-            const double t=j==0 ? clamp((desiredQ-pts[j].discharge)/std::max(1e-12,pts[j+1].discharge-pts[j].discharge),0.,1.) : .5;
+        for(const auto& [first,last]:reach.surface) for(auto j=first;j<last;j+=std::max<std::size_t>(1,(last-first)/12)) {
+            const double dq=pts[j+1].discharge-pts[j].discharge;
+            const double t=dq>0 && desiredQ>=pts[j].discharge && desiredQ<=pts[j+1].discharge ? (desiredQ-pts[j].discharge)/dq : .5;
             const auto p=point(r,j,t);
-            if(p.level<base_.config().seaLevel+5 || std::abs(latitude(p.up))>radians(70)) continue;
+            if(p.level<base_.config().seaLevel+5) continue;
             const double slope=(pts[j].level-pts[j+1].level)/std::max(1.,pts[j+1].along-pts[j].along);
             if(slope>.025) continue;
-            const double score=std::abs(std::log(p.width/target))*8+length(p.up-near)+.0003*std::abs(base_.naturalElevation(p.up)-p.level);
+            double score=std::abs(std::log(p.width/target))*8+length(p.up-near);
             if(score>=best) continue;
-            const auto forward=normalized(pts[j+1].up-pts[j].up);const auto right=normalized(cross(forward,p.up));
-            site={normalized(p.up+right*((p.width*.5+5)/base_.config().radius)),p.up,normalized(forward-p.up*dot(forward,p.up)),p.width,p.discharge};best=score;found=true;
+            const double h=base_.naturalElevation(p.up);
+            score+=.0003*std::abs(h-p.level)+2.4*(1-smoothstep(280.,650.,base_.annualRainfall(p.up)))+
+                2.4*(1-smoothstep(273.15,282.15,base_.referenceTemperature(p.up,h)));
+            if(score>=best) continue;
+            const auto water=sample(p.up,h);
+            if(!water.wet || std::abs(water.width-p.width)>.1*p.width) continue;
+            const auto side=normalized(cross(water.downstream,p.up));
+            for(double sign:{1.,-1.}) {
+                const auto bank=normalized(p.up+side*((p.width*.5+5)*sign/base_.config().radius));
+                const double bankHeight=base_.naturalElevation(bank);
+                if(surfaceMargin(bank,bankHeight)<=0 || sample(bank,bankHeight).wet) continue;
+                site={bank,p.up,water.downstream,p.width,water.discharge};best=score;found=true;break;
+            }
         }
     }
     if(!found) throw std::runtime_error("No river site on this planet");

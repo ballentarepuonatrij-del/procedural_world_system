@@ -18,7 +18,13 @@ struct RiverPoint {
     Vec3 up{},left{};
     double level{},discharge{},width{},depth{},along{};
 };
-struct RiverReach { std::size_t node{};std::vector<RiverPoint> points; };
+struct RiverReach {
+    std::size_t node{};
+    std::vector<RiverPoint> points;
+    // Inclusive vertex ranges of exposed freshwater along the drainage route.
+    std::vector<std::pair<std::size_t,std::size_t>> surface;
+    double mouth=std::numeric_limits<double>::infinity();
+};
 struct RiverSample {
     bool channel=false,wet=false;
     Vec3 center{},downstream{};
@@ -45,6 +51,8 @@ private:
     static constexpr int binsX=2048,binsY=1024;
     std::array<int,2> bin(Vec3 p) const;
     std::vector<std::size_t> candidates(Vec3 up,double radius) const;
+    void indexSurface(std::size_t reach);
+    double surfaceMargin(Vec3 up,double elevation) const;
     void buildCirculation();
     World base_;
     std::vector<DrainageNode> nodes_;

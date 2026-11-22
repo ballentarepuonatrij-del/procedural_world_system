@@ -164,8 +164,7 @@ std::shared_ptr<const RiverNetwork> World::waterNetwork() const {
     // Each thread owns its World snapshot; the shared immutable atlas pool
     // is protected during lookup/creation and retains three recent worlds.
     static std::vector<Cached> cache;
-    for(const auto& entry:cache) if(entry.config.seed==config_.seed && entry.config.radius==config_.radius &&
-        entry.config.seaLevel==config_.seaLevel && entry.config.year==config_.year && entry.landforms==landforms && entry.terrain==terrain) {
+    for(const auto& entry:cache) if(entry.config==config_ && entry.landforms==landforms && entry.terrain==terrain) {
         waterNetwork_=entry.network;waterLandforms_=landforms;waterTerrain_=terrain;return waterNetwork_;
     }
     waterNetwork_=std::make_shared<RiverNetwork>(*this);waterLandforms_=landforms;waterTerrain_=terrain;
@@ -218,6 +217,19 @@ double World::annualInsolation(double lat) const {
     const auto lower = static_cast<std::size_t>(std::floor(index));
     return mix(annualSolar_[lower], annualSolar_[std::min(lower+1,annualSolar_.size()-1)], index-static_cast<double>(lower));
 }
+double World::equilibriumTemperature(double annualSun) const {
+    const double transported=.65*annualSun+.35*config_.solarConstant/4;
+    return std::pow(transported*(1-config_.albedo)/(stefanBoltzmann*config_.emissivity),.25);
+}
+double World::referenceTemperature(Vec3 p,double elevation) const {
+    const double sea=clamp(equilibriumTemperature(annualInsolation(latitude(p))),180.,340.);
+    return standardAtmosphere(elevation,sea,101325,config_.radius,config_.gravity).temperature;
+}
+double World::annualRainfall(Vec3 p) const {
+    const double lat=std::abs(degrees(latitude(p)));
+    return (120+2100*std::exp(-std::pow(lat/16,2))+1000*std::exp(-std::pow((lat-52)/17,2)))*
+        (.75+.5*noise_.value(p*18));
+}
 Sample World::sample(Vec3 p, double seconds) const {
     return evaluate(p,seconds,false);
 }
@@ -243,8 +255,7 @@ Sample World::evaluate(Vec3 p, double seconds, bool annualMean) const {
     s.insolation = annualMean ? annual : sun.irradiance * std::max(0.0,dot(p,sun.sunDirection));
     double seaTemperature = 288.15, meanSeaTemperature=288.15;
     if (modules_.enabled(Module::Climate)) {
-        const double transported = 0.65*annual + 0.35*config_.solarConstant/4;
-        const double equilibrium = std::pow(transported*(1-config_.albedo)/(stefanBoltzmann*config_.emissivity),0.25);
+        const double equilibrium = equilibriumTemperature(annual);
         const double feedback = 4*stefanBoltzmann*config_.emissivity*std::pow(equilibrium,3);
         const double heatCapacity = s.ocean ? 4.18e6*30 : 2e6*2+4.18e6*std::min(20.,s.waterDepth);
         const double omega = tau/config_.year;
@@ -261,12 +272,7 @@ Sample World::evaluate(Vec3 p, double seconds, bool annualMean) const {
         // Air temperature and pressure are undefined/zero in a vacuum.
         s.temperature = std::numeric_limits<double>::quiet_NaN();
     }
-    if (modules_.enabled(Module::Climate)) {
-        const double latDegrees = std::abs(degrees(lat));
-        const double tropical = 2100*std::exp(-std::pow(latDegrees/16,2));
-        const double westerlies = 1000*std::exp(-std::pow((latDegrees-52)/17,2));
-        s.precipitation = std::max(0.0, (120+tropical+westerlies)*(0.75+0.5*noise_.value(p*18)));
-    }
+    if (modules_.enabled(Module::Climate)) s.precipitation=annualRainfall(p);
     // Biomes describe the long-term habitat. Winter changes snow and weather,
     // not a forest into tundra. Atmospheric lapse layers are linear in surface T.
     const double biomeTemperature=s.temperature+meanSeaTemperature-seaTemperature;
@@ -275,7 +281,7 @@ Sample World::evaluate(Vec3 p, double seconds, bool annualMean) const {
         if(s.wetness>.3) s.biome=terrain.type==Landform::Wetland || s.waterDepth<.08 ? Biome::Wetland : Biome::Freshwater;
         else if(s.freshwater) s.biome=Biome::Freshwater;
         else if(s.sand>.25) s.biome=Biome::Beach;
-        else if (biomeTemperature < 263.15) s.biome = Biome::Ice;
+        else if (biomeTemperature < permanentIceTemperature) s.biome = Biome::Ice;
         else if (s.elevation>2000 && biomeTemperature<281.15 && s.precipitation>350) s.biome=Biome::AlpineMeadow;
         else if (biomeTemperature < 277.15) s.biome = Biome::Tundra;
         else if (s.precipitation < 280) s.biome = Biome::Desert;

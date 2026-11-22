@@ -776,7 +776,13 @@ private:
             if(!window_) throw std::runtime_error("Enable Rivers to visit a river");
             MessageBoxW(window_,L"Включите модуль «Реки» и «Рельеф» в настройках.",L"PlanetLab — Реки",MB_OK|MB_ICONINFORMATION);return;
         }
-        const auto place=world_.waterNetwork()->find(kind,world_.findLand());const auto p=inWater ? place.center : place.bank;
+        RiverSite place;
+        try {place=world_.waterNetwork()->find(kind,explorer_.up());}
+        catch(const std::runtime_error&) {
+            if(!window_) throw;
+            MessageBoxW(window_,L"На этой планете не найден открытый речной берег.",L"PlanetLab — Реки",MB_OK|MB_ICONINFORMATION);return;
+        }
+        const auto p=inWater ? place.center : place.bank;
         explorer_.teleport(world_,p);simulation_.advance(world_,p,0);explorer_.teleport(world_,p,&simulation_.water);
         const auto look=normalized(place.center-place.bank+place.downstream*(place.width/world_.config().radius));
         explorer_.look(std::atan2(dot(look,east(p)),dot(look,north(p))),radians(-8));

@@ -9,13 +9,18 @@ class CausticMap {
 public:
     static constexpr int size=64,rays=128;
     static constexpr double tile=8,referenceDepth=3;
-    CausticMap();
     // x/y tangent, z up. Light direction points toward the sun. Frozen surface
     // ripples are stationary; open-water ripples follow model time, not frames.
     void update(Vec3 sun,double seconds,double roughness,bool frozen,std::uint64_t seed);
     const std::array<float,size*size>& intensity() const {return intensity_;}
 private:
-    std::array<std::array<float,rays*rays>,4> cosine_,sine_;
+    struct Gradient {float xCos,xSin,yCos,ySin;};
+    static constexpr int waveCount=4;
+    void prepare(std::uint64_t seed,bool frozen);
+    std::vector<std::array<Gradient,waveCount>> slopes_;
+    std::array<double,waveCount> rates_{};
+    std::uint64_t seed_=0;
+    bool frozen_=false;
     std::array<float,size*size> intensity_{};
 };
 struct WaterOpticsMap {

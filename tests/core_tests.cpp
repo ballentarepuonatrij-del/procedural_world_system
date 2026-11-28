@@ -324,11 +324,13 @@ void registerTests() {
         require(noon.direct>.7 && noon.starVisibility==0,"Sunlight and daylight hide stars");
         SkyConditions mountain;mountain.altitude=6000;
         require(lighting(c,p,solarHourTime(c,p,79*c.day,12),mountain).starVisibility==0,"Daytime stars remain hidden on high mountains");
-        require(night.direct==0 && night.starVisibility>.99,"No direct sunlight at midnight");
-        require(night.ambient.b>night.ambient.r*2 && night.ambient.b<.75,"Adapted cold night fill remains below full daylight");
-        require(night.starlightLux<.001 && night.starlightLux>0,"Moonless starlight scale");
+        require(night.direct==0 && night.sunLux==0,"No direct sunlight at midnight");
+        const auto dark=lighting(c,p,skySceneTime(c,p,79*c.day,SkyScene::Moonless));
+        require(dark.starVisibility>.98 && dark.moonLux<.00001,"Starry moonless night");
+        require(dark.ambient.b>dark.ambient.r && dark.ambient.b<.025,"Faint cool night fill");
+        require(dark.starlightLux>0 && dark.skyLux>.0002 && dark.skyLux<.002,"Natural sky illuminance in lux");
     });
-    test("lighting","Display adaptation preserves visibility through night twilight and storms",[] {
+    test("lighting","Diffuse daylight survives overcast and falls through civil and astronomical twilight",[] {
         Config c;c.obliquity=0;c.eccentricity=0;const Vec3 p{1,0,0};
         for(double cloud:{0.,.2,.8}) for(int hour=0;hour<48;++hour) {
             SkyConditions sky;sky.cloudWater=sky.sunCloudWater=cloud;sky.rainMmH=cloud*60;
@@ -336,9 +338,83 @@ void registerTests() {
             const double gray=.2126*(l.ambient.r+l.sunlight.r*std::max(0.,std::sin(l.elevation)))+
                 .7152*(l.ambient.g+l.sunlight.g*std::max(0.,std::sin(l.elevation)))+
                 .0722*(l.ambient.b+l.sunlight.b*std::max(0.,std::sin(l.elevation)));
-            require(gray>.18,"Display illumination has no black interval between day and night");
-            if(hour==24 && cloud>.7) require(gray>.55,"Overcast noon retains diffuse visibility");
+            require(gray>0 && l.skyLux>0,"Continuous diffuse sky illumination");
+            if(hour==24 && cloud>.7) require(gray>.5 && l.direct<.01,"Overcast noon retains diffuse visibility");
         }
+        double previous=1e10;
+        for(double depression:{0.,3.,6.,9.,12.,15.,18.}) {
+            const auto l=lighting(c,p,solarHourTime(c,p,0,18+depression/15));
+            const double background=l.skyLux-l.starlightLux-.00065-.1*l.moonLux;
+            require(background>0 && background<previous,"Twilight illuminance falls past sunset");
+            previous=background;
+        }
+    });
+    test("lighting","A full Moon lights the landscape and has its own cloud path",[] {
+        Config c;const auto p=direction(.45,2.5);
+        const double t=skySceneTime(c,p,10*c.day,SkyScene::Moonlit);
+        const auto l=lighting(c,p,t);
+        require(l.moon.illuminated>.97 && l.moon.elevation>radians(20) && l.sunLux==0,"Full Moon above a dark horizon");
+        require(l.moonLux>.06 && l.moonLux<.35 && mainLight(l).lunar,"Lunar horizontal lux and dominant direction");
+        near(length(mainLight(l).direction-l.moon.direction),0,1e-12,"Shadows follow the Moon");
+        require(degrees(2*l.moon.angularRadius)>.48 && degrees(2*l.moon.angularRadius)<.56,"Physical apparent disc diameter");
+        SkyConditions cloud;cloud.sunCloudWater=1.;
+        near(lighting(c,p,t,cloud).moonLux,l.moonLux,1e-12,"A cloud across the Sun alone leaves moonlight unchanged");
+        cloud.moonCloudWater=1.;
+        require(lighting(c,p,t,cloud).moonLux<l.moonLux*.002,"Obscured Moon suppresses its direct beam");
+        const auto hidden=lighting(c,-l.moon.direction,t);
+        require(hidden.moon.elevation<0 && hidden.moonLux==0,"Planet blocks the lunar beam");
+        const auto dark=lighting(c,p,skySceneTime(c,p,t,SkyScene::Moonless));
+        require(dark.moon.illuminated<.03 && dark.moonLux==0 && dark.starVisibility>l.starVisibility,"New Moon and glare affect stars and illumination");
+        const auto limb=normalized(cross(p,l.moon.direction));
+        const auto left=moonPosition(c,limb,0,t),right=moonPosition(c,-limb,0,t);
+        require(dot(left.direction-right.direction,limb)<-.03,"Opposite observers see lunar parallax");
+    });
+    test("lighting","Sky scene selection works across the date line and at both poles",[] {
+        Config c;
+        for(const auto p:std::array{direction(.30,pi-.001),direction(-.50,-pi+.001),Vec3{0,1,0},Vec3{0,-1,0}}) {
+            const auto at=[&](SkyScene scene){return lighting(c,p,skySceneTime(c,p,175*c.day,scene));};
+            require(at(SkyScene::Day).sunLux>3000,"Local or seasonal daylight");
+            near(degrees(at(SkyScene::Dusk).elevation),-4,.003,"Civil dusk at this location");
+            require(at(SkyScene::Moonlit).moonLux>.025 && at(SkyScene::Moonlit).sunLux==0,"Moonlit polar or temperate night");
+            require(at(SkyScene::Moonless).moonLux<.0001 && at(SkyScene::Moonless).skyLux<.01,"Dark moonless sky");
+        }
+    });
+    test("lighting","Twilight horizon and cached sky agree from the solar to the antisolar direction",[] {
+        Config c;const Vec3 p{1,0,0};const auto l=lighting(c,p,skySceneTime(c,p,0,SkyScene::Dusk));
+        const auto west=skyColor(l,l.solarTangent),eastColor=skyColor(l,-l.solarTangent);
+        require(west.r>2*west.b && eastColor.b>eastColor.r,"Warm sunset and blue planetary shadow");
+        const auto belt=skyColor(l,normalized(-l.solarTangent+l.up*.13));
+        require(belt.r>eastColor.r,"Antisolar twilight band above the shadow");
+        SkyTable table;
+        for(const auto scene:{SkyScene::Day,SkyScene::Dusk,SkyScene::Moonlit,SkyScene::Moonless}) {
+            const auto sky=lighting(c,p,skySceneTime(c,p,0,scene));table.update(sky);
+            for(int i=0;i<250;++i) {
+                const auto v=point(i,250);const auto a=skyColor(sky,v),b=table.sample(sky,v);
+                require(std::max({std::abs(a.r-b.r),std::abs(a.g-b.g),std::abs(a.b-b.b)})<.018,"Bilinear sky lookup tracks analytic scattering");
+            }
+        }
+    });
+    test("lighting","Eye adaptation uses elapsed real time, bounded gain and faster recovery in bright light",[] {
+        EyeAdaptation eye,split;near(eye.update(100000,0),1,0,"Daylight exposure");split.update(100000,0);
+        near(eye.update(.001,0),1,0,"No elapsed time preserves exposure after a clock jump");
+        const double falling=eye.update(.001,2);require(falling>1 && falling<2,"Dark adaptation is gradual");
+        for(int i=0;i<120;++i) split.update(.001,1./60);
+        near(split.gain(),falling,1e-12,"Independent of frame rate");
+        const double adapted=eye.update(.001,150);require(adapted>5 && adapted<5.5,"Dark adaptation has a ceiling");
+        const double bright=eye.update(100000,2);require(std::log2(bright)<.2*std::log2(adapted),"Bright-light recovery is faster");
+        const auto dim=exposedColor({.01f,.02f,.035f},adapted),highlight=exposedColor({1.f,.8f,.6f},adapted);
+        require(dim.b>.14 && highlight.r==1.f,"High gain lifts dark detail and preserves highlights");
+        near(dim.b/dim.r,3.5,1e-5,"Exposure preserves hue");
+    });
+    test("lighting","Actual tree crowns overlap and caves lose skylight behind their entrances",[] {
+        CanopyCover cover;near(cover.skyView(0,0),1,0,"Unobstructed sky");
+        cover.addTree({},6);const auto first=cover.skyView(0,0);
+        require(first>.25f && first<.5f && cover.skyView(4,0)>first && cover.skyView(7,0)==1,"Smooth shade footprint");
+        cover.addTree({1,0,0},7);require(cover.skyView(0,0)<first && cover.skyView(400,0)==1,"Overlapping crowns and open ground");
+        const auto cave=makeCave({42,{1,0,0},true},6371000,150);
+        const auto entry=cave.nodes[1],deep=cave.nodes[6];
+        near(cave.skyView(cave.directionAt(entry.x,entry.z)),1,1e-9,"Entrance sees the sky");
+        require(cave.skyView(cave.directionAt(deep.x,deep.z))<.00001,"Deep cave attenuates daylight");
     });
     test("lighting","Solar time selection follows geography and keeps the existing orbital clock",[] {
         Config c;

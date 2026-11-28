@@ -39,7 +39,8 @@ struct Options {
     WeatherLayer weatherLayer=WeatherLayer::Clouds;
     bool geologyView=false;
     bool sound=true;
-    bool sky=true,shadows=true,lookAtSun=false;
+    bool sky=true,shadows=true,lookAtSun=false,lookAtMoon=false;
+    std::optional<SkyScene> skyScene;
     bool rivers=true,inlandWaters=true,fauna=true,deer=false;
     double faunaSeconds=0,snowSeconds=0;
     bool snow=true,phenomenaEnabled=true;
@@ -109,6 +110,11 @@ Options parseOptions() {
             else if(arg==L"--no-inland-waters") options.inlandWaters=false;
             else if(arg==L"--river") {const auto value=next();options.riverSite=riverKind(std::string(value.begin(),value.end()));if(!options.riverSite) throw std::invalid_argument("River must be stream, river or major");}
             else if(arg==L"--look-at-sun") options.lookAtSun=true;
+            else if(arg==L"--look-at-moon") options.lookAtMoon=true;
+            else if(arg==L"--sky-scene") {
+                const auto value=next();options.skyScene=skyScene(std::string(value.begin(),value.end()));
+                if(!options.skyScene) throw std::invalid_argument("Sky scene must be day, dusk, moonlit or moonless");
+            }
             else if(arg==L"--solar-hour" || arg==L"--look") {
                 const auto number=[&]() {const auto value=next();std::size_t used=0;const double n=std::stod(value,&used);
                     if(used!=value.size() || !std::isfinite(n)) throw std::invalid_argument("Invalid sky view option");
@@ -304,12 +310,14 @@ public:
             simulation_.advance(world_,explorer_.up(),0); left-=dt;
         }
         view_.globe=options_.globe;
+        if(options_.skyScene) setSkyScene(*options_.skyScene);
         if(options_.solarHour) {
             view_.seconds=solarHourTime(world_.config(),explorer_.up(),view_.seconds,*options_.solarHour);
             simulation_.setClock(view_.seconds);
         }
-        if(options_.lookAtSun) {
-            const auto sun=orbit(world_.config(),view_.seconds).sunDirection;
+        if(options_.lookAtSun || options_.lookAtMoon) {
+            const auto sun=options_.lookAtMoon ? moonPosition(world_.config(),explorer_.up(),explorer_.altitude(),view_.seconds).direction :
+                orbit(world_.config(),view_.seconds).sunDirection;
             const double heading=std::atan2(dot(sun,east(explorer_.up())),dot(sun,north(explorer_.up())));
             explorer_.look(std::remainder(heading-explorer_.heading(),tau),std::asin(clamp(dot(sun,explorer_.up()),-1.0,1.0))-explorer_.pitch());
         }
@@ -384,7 +392,7 @@ public:
             const double elapsed=std::chrono::duration<double>(now-last).count();
             last=now;
             const double dt=clamp(elapsed,0.0,0.1);
-            view_.frameSeconds=dt;
+            view_.frameSeconds=dt;view_.realSeconds=std::max(0.,elapsed);
             view_.fps=mix(view_.fps,1/std::max(elapsed,0.001),0.04);
             view_.timeScale=std::min(view_.timeScale,maximumTimeScale());
             const double modelDt=view_.paused ? 0 : dt*view_.timeScale;
@@ -507,6 +515,10 @@ public:
                 << "\nshadow_volume_triangles=" << renderer_->shadowCount() << "\nstars=" << renderer_->starCount()
                 << "\nsun_elevation_deg=" << degrees(light.elevation) << "\nsun_angular_diameter_deg=" << degrees(light.angularRadius)*2
                 << "\nsun_direct=" << light.direct << "\nsky_cloud_cover=" << light.cloudCover
+                << "\nmoon_elevation_deg=" << degrees(light.moon.elevation) << "\nmoon_illuminated=" << light.moon.illuminated
+                << "\nmoon_lux=" << light.moonLux << "\nsun_lux=" << light.sunLux << "\nsky_lux=" << light.skyLux
+                << "\nlocal_light_lux=" << renderer_->meteredLux() << "\neye_gain=" << renderer_->eyeGain()
+                << "\nshadow_source=" << (renderer_->shadowsUsed() ? (mainLight(light).lunar ? "moon" : "sun") : "none")
                 << "\nstar_visibility=" << light.starVisibility << "\nstarlight_lux=" << light.starlightLux
                 << "\nmodel_seconds=" << std::setprecision(15) << view_.seconds << std::setprecision(6) << '\n';
             out << "audio_device_opened=" << audio_->available() << "\naudio_error=" << audio_->error()
@@ -843,6 +855,12 @@ private:
         }
         explorer_.look(bearing,-radians(3));
     }
+    void setSkyScene(SkyScene scene) {
+        view_.seconds=skySceneTime(world_.config(),explorer_.up(),view_.seconds,scene);
+        simulation_.setClock(view_.seconds);
+        skySceneIndex_=static_cast<unsigned>(scene);
+        if(renderer_) renderer_->clockChanged();
+    }
     void noon() {
         const double start=std::floor(view_.seconds/86400)*86400;
         double best=-2, bestTime=start;
@@ -959,7 +977,13 @@ private:
         }
         else if(key=='B') simulation_.setRainExperiment(simulation_.rainExperiment()<1 ? 30 : (simulation_.rainExperiment()<60 ? 80 : 0));
         else if(key=='P') view_.paused=!view_.paused;
-        else if(key=='T') noon();
+        else if(key=='T') {
+            if((GetKeyState(VK_SHIFT)&0x8000)!=0) {
+                constexpr std::array scenes{SkyScene::Dusk,SkyScene::Moonlit,SkyScene::Moonless,SkyScene::Day};
+                constexpr std::array labels{"DUSK","MOONLIT NIGHT","MOONLESS NIGHT","DAYLIGHT"};
+                const auto index=skySceneIndex_;setSkyScene(scenes[index]);notice(labels[index]);
+            } else {noon();skySceneIndex_=0;}
+        }
         else if(key==VK_OEM_PLUS || key==VK_ADD) view_.timeScale=std::min(maximumTimeScale(),view_.timeScale*2);
         else if(key==VK_OEM_MINUS || key==VK_SUBTRACT) view_.timeScale=std::max(1.0,view_.timeScale/2);
         else if(key==VK_HOME) { explorer_.teleport(world_,world_.findLand()); simulation_.advance(world_,explorer_.up(),0); explorer_.teleport(world_,explorer_.up(),&simulation_.water); orientLanding(); }
@@ -1039,6 +1063,7 @@ private:
             default: return DefWindowProcW(window,message,wParam,lParam);
         }
     }
+    unsigned skySceneIndex_=0;
     Options options_;
     WeatherLayer previousMapLayer_=WeatherLayer::Clouds;
     World world_;

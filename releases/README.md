@@ -1,10 +1,12 @@
-# Скачать PlanetLab 0.30.0
+# Скачать PlanetLab 0.31.0
 
-- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.30.0-win64.zip)
-- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.30.0-source.zip)
+- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.31.0-win64.zip)
+- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.31.0-source.zip)
 - [Контрольные суммы SHA-256](SHA256SUMS.txt)
 
-Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. Откройте глобус клавишей **Tab** и нажмите **G**, чтобы увидеть границы плит, направление их движения и мощность коры. В режиме ходьбы **G** показывает породу под ногами и разрез верхних 160 м.
+Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. Нажмите **Shift+T** несколько раз, чтобы увидеть сумерки, лунную ночь, безлунную ночь и день с одного места. Положение и фаза Луны определяют освещение берега, тени и отражения. После наступления темноты глазам нужно время, чтобы различить детали.
+
+![Один и тот же берег днём, в сумерках, при полной Луне и в безлунную ночь](PlanetLab-0.31.0-sky.png)
 
 ## Плиты, кора и выходы пород 0.30.0
 
@@ -36,7 +38,7 @@
 
 [Проверки сборки](../docs/VALIDATION.md) · [Замеры производительности](../docs/PERFORMANCE.md) · [Модель деревьев](../docs/SCIENCE.md)
 
-Предыдущие версии доступны в архиве. [Windows 0.29.0](PlanetLab-0.29.0-win64.zip) · [Исходники 0.29.0](PlanetLab-0.29.0-source.zip) · [Windows 0.28.0](PlanetLab-0.28.0-win64.zip) · [Исходники 0.28.0](PlanetLab-0.28.0-source.zip) · [Windows 0.27.0](PlanetLab-0.27.0-win64.zip) · [Исходники 0.27.0](PlanetLab-0.27.0-source.zip) · [Windows 0.26.0](PlanetLab-0.26.0-win64.zip) · [Исходники 0.26.0](PlanetLab-0.26.0-source.zip) · [Windows 0.25.0](PlanetLab-0.25.0-win64.zip) · [Исходники 0.25.0](PlanetLab-0.25.0-source.zip) · [Windows 0.24.0](PlanetLab-0.24.0-win64.zip) · [Исходники 0.24.0](PlanetLab-0.24.0-source.zip)
+Предыдущие версии доступны в архиве. [Windows 0.30.0](PlanetLab-0.30.0-win64.zip) · [Исходники 0.30.0](PlanetLab-0.30.0-source.zip) · [Windows 0.29.0](PlanetLab-0.29.0-win64.zip) · [Исходники 0.29.0](PlanetLab-0.29.0-source.zip) · [Windows 0.28.0](PlanetLab-0.28.0-win64.zip) · [Исходники 0.28.0](PlanetLab-0.28.0-source.zip) · [Windows 0.27.0](PlanetLab-0.27.0-win64.zip) · [Исходники 0.27.0](PlanetLab-0.27.0-source.zip) · [Windows 0.26.0](PlanetLab-0.26.0-win64.zip) · [Исходники 0.26.0](PlanetLab-0.26.0-source.zip) · [Windows 0.25.0](PlanetLab-0.25.0-win64.zip) · [Исходники 0.25.0](PlanetLab-0.25.0-source.zip) · [Windows 0.24.0](PlanetLab-0.24.0-win64.zip) · [Исходники 0.24.0](PlanetLab-0.24.0-source.zip)
 
 ## Листва 0.26.0
 

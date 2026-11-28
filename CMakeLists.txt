@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(PlanetLab VERSION 0.30.0 LANGUAGES CXX)
+project(PlanetLab VERSION 0.31.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,6 +63,8 @@ if(BUILD_TESTING)
         -DCLI=$<TARGET_FILE:planet_cli> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ice.cmake)
     add_test(NAME cli_geology COMMAND ${CMAKE_COMMAND}
         -DCLI=$<TARGET_FILE:planet_cli> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_geology.cmake)
+    add_test(NAME cli_lighting COMMAND ${CMAKE_COMMAND}
+        -DCLI=$<TARGET_FILE:planet_cli> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_lighting.cmake)
 endif()
 
 set(CPACK_PACKAGE_NAME PlanetLab)

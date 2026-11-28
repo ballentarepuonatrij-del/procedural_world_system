@@ -3,6 +3,29 @@
 #include <stdexcept>
 
 namespace planet {
+void CanopyCover::addTree(Vec3 base,double radius) {
+    if(radius<=0) return;
+    const double x=base.x/spacing+cells/2,z=base.z/spacing+cells/2,r=radius/spacing;
+    const int left=std::max(1,static_cast<int>(std::ceil(x-r))),right=std::min(cells-2,static_cast<int>(std::floor(x+r)));
+    const int bottom=std::max(1,static_cast<int>(std::ceil(z-r))),top=std::min(cells-2,static_cast<int>(std::floor(z+r)));
+    if(left>right || bottom>top) return;
+    if(empty()) transmission_.assign(cells*cells,255);
+    for(int j=bottom;j<=top;++j) for(int i=left;i<=right;++i) {
+        const double d2=((i-x)*(i-x)+(j-z)*(j-z))/(r*r);
+        const double edge=smoothstep(0,8,std::min({i,j,cells-1-i,cells-1-j}));
+        const double shade=.66*(1-smoothstep(.05,1.,d2))*edge;
+        auto& cell=transmission_[j*cells+i];
+        cell=static_cast<unsigned char>(std::lround(cell*(1-shade)));
+    }
+}
+float CanopyCover::skyView(double x,double z) const {
+    if(empty()) return 1;
+    x=x/spacing+cells/2;z=z/spacing+cells/2;
+    if(x<0 || z<0 || x>=cells-1 || z>=cells-1) return 1;
+    const int i=static_cast<int>(x),j=static_cast<int>(z);
+    const auto* p=transmission_.data()+j*cells+i;
+    return static_cast<float>(mix(mix(p[0],p[1],x-i),mix(p[cells],p[cells+1],x-i),z-j)/255.);
+}
 PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAxis,Vec3 northAxis,double radius,const Flora& flora) {
     PlantMesh result;std::array<bool,speciesCount> species{};double nearest=1e30;
     const auto local=[&](Vec3 p){return Vec3{dot(p,eastAxis),dot(p,anchor),dot(p,northAxis)};};
@@ -106,7 +129,7 @@ double terrainSpacing(const World& world,Vec3 observer,double altitude,double mi
     const int level=clamp(static_cast<int>(std::floor(std::log2(std::max(1.0,aboveGround/64)))),0,12);
     return std::max(minimumStep,std::ldexp(2.0,level));
 }
-TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 observer,double altitude,double seconds,double minimumStep) {
+TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 observer,double altitude,double seconds,double minimumStep,const Flora* flora) {
     if(!std::isfinite(seconds)) throw std::invalid_argument("Invalid terrain mesh clock");
     TerrainMesh mesh;
 
@@ -291,7 +314,8 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                         const auto& v=polygon[index]; const auto p=point(v);
                         const double height=side==2 ? v.cavity.floor : v.cavity.ceiling;
                         const auto column=world.geology(v.unit,v.sample.elevation);
-                        mesh.caves.push_back({p,normal,column.rockAt(height).color,v.u,v.v,SurfaceMaterial{{1,0,0,0},.08f,.08f,column.bedding(height)}});
+                        mesh.caves.push_back({p,normal,column.rockAt(height).color,v.u,v.v,SurfaceMaterial{{1,0,0,0},.08f,.08f,column.bedding(height)},
+                            static_cast<float>(std::sqrt(cave->skyView(v.unit)))});
                     }
 
                 }
@@ -346,6 +370,11 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                 snow=pack.available && pack.weight==1 ? pack.depth : water.snow.depth(object.up,world.sample(object.up,seconds));
             }
             PlantSite site{object,base,snow};
+            if(object.kind==DetailKind::Tree && std::max(std::abs(base.x),std::abs(base.z))<190) {
+                mesh.canopySites=true;
+                const auto tree=grownObject(object,flora);
+                if(tree.height>2) mesh.canopy.addTree(base,tree.radius*1.3);
+            }
             if(object.kind==DetailKind::Rock) {
                 const auto column=world.geology(object.up);site.rockColor=column.rockAt(column.surface).color;
             }
@@ -381,6 +410,9 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
             return ground;
         });
     }
+    if(!mesh.canopy.empty()) for(auto& v:mesh.terrain) v.skyView=mesh.canopy.skyView(v.position.x,v.position.z);
+    mesh.youngFlora=flora && flora->young();
+    mesh.canopyAge=flora ? flora->days() : 0;
     mesh.seconds=seconds;mesh.snowRevision=water.snow.revision();return mesh;
 }
 } // namespace planet

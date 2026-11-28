@@ -4,6 +4,7 @@
 #include "planet/rivers.hpp"
 #include "planet/landscape.hpp"
 #include "planet/phenomena.hpp"
+#include "planet/lighting.hpp"
 #include <charconv>
 #include <cstdlib>
 #include <fstream>
@@ -41,6 +42,7 @@ int main(int argc, char** argv) {
         double audioSeconds=10,volume=.55;
         bool audioDurationSet=false,soundEnabled=true;
         bool sample = false,coast=false;
+        bool lightingOutput=false;std::optional<planet::SkyScene> skyScene;
         bool geologyOutput=false;double rockDepth=0;
         bool riverOutput=false,riversEnabled=true,inlandEnabled=true;std::optional<planet::RiverKind> riverSite;
         bool deer=false,faunaEnabled=true,snowEnabled=true;std::optional<double> faunaSeconds,snowSeconds;
@@ -58,6 +60,11 @@ int main(int argc, char** argv) {
                 const auto [end,error] = std::from_chars(value.data(),value.data()+value.size(),config.seed);
                 if (error != std::errc{} || end != value.data()+value.size()) throw std::invalid_argument("Invalid seed");
             } else if (arg == "--sample") { lat = number(next()); lon = number(next()); sample = true; }
+            else if(arg=="--lighting") lightingOutput=true;
+            else if(arg=="--sky-scene") {
+                skyScene=planet::skyScene(next());lightingOutput=true;
+                if(!skyScene) throw std::invalid_argument("Sky scene must be day, dusk, moonlit or moonless");
+            }
             else if(arg=="--geology") geologyOutput=true;
             else if(arg=="--rock-depth") {
                 geologyOutput=true;rockDepth=number(next());
@@ -146,6 +153,7 @@ int main(int argc, char** argv) {
                 std::cout << "planet_cli [--seed uint64] [--sample latitude longitude] [--day days_since_perihelion] [--map world.ppm] [--weather 0..3600_seconds] [--water 0..3600_seconds] [--rain-mm-h 0..200] [--landmark cave|canyon|mountains|valley|gorge|wetland|pond|lake|bay|cliff|spit|grotto] [--coast] [--wind-m-s 0..40] [--flora] [--grove] [--young-flora] [--grow-days 0..365250]\n";
                 std::cout << "Global weather: [--storm cyclone|hurricane|thunderstorm] [--global-hours 0..240] [--no-global-weather]\n";
                 std::cout << "Global water: [--rivers] [--river stream|river|major] [--no-rivers] [--no-inland-waters]\n";
+                std::cout << "Lighting: [--lighting] [--sky-scene day|dusk|moonlit|moonless]\n";
                 std::cout << "Geology: [--geology] [--rock-depth 0..80000_metres] [--geology --map plates.ppm]\n";
                 std::cout << "Flowering: [--meadow] [--flora-day days_since_perihelion]\n";
                 std::cout << "Forests: [--forest jungle|temperate|taiga|mixed]; highlands: --landmark mountains|valley\n";
@@ -220,6 +228,7 @@ int main(int argc, char** argv) {
             lat=planet::degrees(planet::latitude(location));lon=planet::degrees(planet::longitude(location));sample=true;
             fauna.advance(world,location,faunaSeconds.value_or(0),world.surface(location)+1.75,true,false);
         }
+        if(skyScene) day=planet::skySceneTime(config,location,day*86400,*skyScene)/86400;
         std::optional<planet::Simulation> model;
         double previewSeconds=0;
         if(iceMode || phenomenon || !phenomenaEnabled || weatherSeconds || waterSeconds || waterWind || coast || globalOutput || snowSite || !audioPath.empty()) {
@@ -268,6 +277,18 @@ int main(int argc, char** argv) {
                       << ",\n  \"water_depth_m\": " << s.waterDepth
                       << ",\n  \"wetness\": " << s.wetness
                       << ",\n  \"biome\": \"" << planet::biomeName(s.biome) << '"';
+            if(lightingOutput) {
+                planet::SkyConditions sky;sky.altitude=s.elevation;
+                if(model && model->weather.cloudsEnabled()) {
+                    const auto air=model->weather.sample(location);
+                    sky.cloudWater=sky.sunCloudWater=air.cloudWater;sky.rainMmH=air.rainRate*3600;
+                }
+                const auto light=planet::lighting(config,location,finalTime,sky);
+                std::cout << ",\n  \"lighting\": {\"sun_elevation_deg\": " << planet::degrees(light.elevation)
+                          << ", \"sun_lux\": " << light.sunLux << ", \"sky_lux\": " << light.skyLux
+                          << ", \"moon_elevation_deg\": " << planet::degrees(light.moon.elevation) << ", \"moon_illuminated\": " << light.moon.illuminated
+                          << ", \"moon_lux\": " << light.moonLux << ", \"star_visibility\": " << light.starVisibility << "}";
+            }
             if(geologyOutput) {
                 const auto c=world.geology(location,s.elevation);const auto& t=c.tectonics;
                 std::cout << ",\n  \"geology\": {\"plate_id\": " << t.plate << ", \"neighbor_id\": " << t.neighbor

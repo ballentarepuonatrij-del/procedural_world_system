@@ -27,7 +27,7 @@ void main() {
     gl_Position=ftransform();
     eyePosition=(gl_ModelViewMatrix*gl_Vertex).xyz;
     eyeNormal=normalize(gl_NormalMatrix*gl_Normal);
-    illumination=gl_LightModel.ambient.rgb+gl_LightSource[0].diffuse.rgb*sunEnabled*
+    illumination=gl_LightModel.ambient.rgb*gl_MultiTexCoord0.z+gl_LightSource[0].diffuse.rgb*sunEnabled*
         max(dot(eyeNormal,normalize(gl_LightSource[0].position.xyz)),0.0);
     if(lampEnabled>0.5) {
         vec3 delta=gl_LightSource[1].position.xyz-eyePosition;
@@ -261,7 +261,11 @@ void TerrainMaterials::vertex(const TerrainVertex& v) const {
     const bool shader=impl_ && impl_->program;
     const auto color=shader ? v.color : wetMaterialColor(v.color,v.material);
     glColor3f(color.r,color.g,color.b);glNormal3d(v.normal.x,v.normal.y,v.normal.z);
-    glTexCoord2d(v.u,v.v);
+    glTexCoord3d(v.u,v.v,v.skyView);
+    if(!shader) {
+        const GLfloat ambient[]{color.r*v.skyView,color.g*v.skyView,color.b*v.skyView,1};
+        glMaterialfv(GL_FRONT_AND_BACK,GL_AMBIENT,ambient);
+    }
     if(shader) {
         const auto& w=v.material.weights;const auto& bed=v.material.bedding;
         impl_->coord(0x84C1,w[0],w[1],w[2],w[3]);impl_->coord(0x84C2,v.material.backgroundWetness,bed.position,bed.carbonate,bed.brightness);
@@ -333,7 +337,11 @@ void TerrainMaterials::prepare(const World& world,const Hydrology& water,Vec3 an
     p.use(static_cast<GLuint>(previous));
 }
 void TerrainMaterials::begin(bool enabled) {
-    if(!enabled || !impl_ || !impl_->program) return;
+    if(!enabled) return;
+    if(!impl_ || !impl_->program) {
+        glColorMaterial(GL_FRONT_AND_BACK,GL_DIFFUSE);
+        return;
+    }
     auto& p=*impl_;glGetIntegerv(0x8B8D,&p.previousProgram);glGetIntegerv(0x84E0,&p.previousActive);
     p.active(0x84C0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&p.previousTexture);glBindTexture(GL_TEXTURE_2D,p.texture);
     p.active(0x84C1);glGetIntegerv(GL_TEXTURE_BINDING_2D,&p.previousWetTexture);glBindTexture(GL_TEXTURE_2D,p.wetTexture);p.active(0x84C0);
@@ -345,7 +353,8 @@ void TerrainMaterials::begin(bool enabled) {
     p.real(p.uniforms[9],p.waterEnabled ? 1.f : 0.f);p.bound=true;
 }
 void TerrainMaterials::end() {
-    if(!impl_ || !impl_->bound) return;
+    if(!impl_ || !impl_->program) {glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);return;}
+    if(!impl_->bound) return;
     auto& p=*impl_;p.use(static_cast<GLuint>(p.previousProgram));p.active(0x84C1);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousWetTexture));
     p.active(0x84C2);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousOptics));p.active(0x84C3);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousCaustic));
     p.active(0x84C4);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousBed));

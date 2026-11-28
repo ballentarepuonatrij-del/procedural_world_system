@@ -32,6 +32,7 @@ struct CaveSite {
     double cover(Vec3 unit,double originalHeight) const;
     CaveColumn column(Vec3 unit) const;
     CaveColumn columnLocal(double x,double z) const;
+    double skyView(Vec3 unit) const;
     bool protectedGround(Vec3 unit) const;
 };
 struct CaveAddress { std::uint64_t id{}; Vec3 anchor{}; bool eligible=false; };

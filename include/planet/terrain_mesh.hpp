@@ -8,10 +8,19 @@
 namespace planet {
 // CPU-only scene data. A worker owns copies of World/Hydrology; OpenGL upload
 // and adoption of this complete snapshot stay on the window thread.
-struct TerrainVertex {Vec3 position,normal;Color color;double u,v;SurfaceMaterial material{};};
+struct TerrainVertex {Vec3 position,normal;Color color;double u,v;SurfaceMaterial material{};float skyView=1;};
 struct GridVertex {Vec3 position;float alpha;};
 struct SurfaceWaterVertex {Vec3 up,position;double altitude;bool available,river;double spacing;bool inland=false,wetland=false;double level=0;};
 struct PlantSite {SurfaceObject object;Vec3 base;double snowDepth=0;Color rockColor{.46f,.43f,.36f};};
+class CanopyCover {
+public:
+    void addTree(Vec3 base,double radius);
+    float skyView(double x,double z) const;
+    bool empty() const {return transmission_.empty();}
+private:
+    static constexpr int cells=129,spacing=2;
+    std::vector<unsigned char> transmission_;
+};
 struct PlantMesh {
     std::vector<FoliageVertex> vertices,moving;
     std::vector<FoliageBatch> staticBatches,movingBatches;
@@ -26,6 +35,9 @@ struct PlantMesh {
 PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 east,Vec3 north,double radius,const Flora& flora);
 struct TerrainMesh {
     Vec3 anchor,east,north;
+    CanopyCover canopy;
+    double canopyAge=0;
+    bool youngFlora=false,canopySites=false;
     double spacing=2,eyeHeight=0,seconds=0;
     std::uint64_t waterRevision=0,waterSteps=0,snowRevision=0;
     std::vector<TerrainVertex> terrain,caves;
@@ -38,5 +50,5 @@ struct TerrainMesh {
     std::vector<std::pair<std::size_t,std::size_t>> rivers;
 };
 double terrainSpacing(const World& world,Vec3 observer,double altitude,double minimumStep=2);
-TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 observer,double altitude,double seconds,double minimumStep=2);
+TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 observer,double altitude,double seconds,double minimumStep=2,const Flora* flora=nullptr);
 } // namespace planet

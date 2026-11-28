@@ -112,6 +112,12 @@ double CaveSite::cover(Vec3 unit,double original) const {
     return mix(original,base+height,mask);
 }
 CaveColumn CaveSite::column(Vec3 unit) const { const auto p=local(unit); return columnLocal(p.x,p.z); }
+double CaveSite::skyView(Vec3 unit) const {
+    // The first gallery opens to daylight. Successive bends and wall absorption attenuate the sky.
+    const auto p=local(unit);const auto& portal=nodes[1];
+    const double depth=std::max(0.,p.z-portal.z),offset=std::max(0.,std::abs(p.x-portal.x)-portal.width);
+    return std::exp(-std::hypot(depth,offset)/(1.35*portal.width));
+}
 CaveColumn CaveSite::columnLocal(double x,double z) const {
     CaveColumn result{base,base,-1e20}; double nearestY=base;
     double low=std::numeric_limits<double>::infinity(),high=-low;

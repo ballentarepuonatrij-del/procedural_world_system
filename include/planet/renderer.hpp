@@ -32,7 +32,7 @@ inline const char* surfaceStyleName(SurfaceStyle style) {
 struct ViewState {
     int width=1280, height=800;
     double seconds=79*86400.0, timeScale=1, fps=0;
-    double frameSeconds=0;
+    double frameSeconds=0,realSeconds=0;
     bool globe=false, help=true, captured=false, paused=false;
     // Flow markers are opt-in diagnostics; ordinary exploration starts clean.
     bool windTracers=false,waterTracers=false,headlamp=true;
@@ -64,6 +64,7 @@ public:
     ~Renderer();
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
+    void clockChanged() {++terrainEpoch_;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;}
     void invalidate() { dirty_=true;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;materials_.invalidate();waterSurface_.invalidate();grassField_.clear();foliageField_.clear();grassActors_.clear();grassPlayer_.reset();grassWindShort_={};grassWindTall_={};++terrainEpoch_; }
     void draw(const World& world, const Explorer& explorer, const Simulation& simulation,const ViewState& view);
     void capture(const std::filesystem::path& path, int width, int height) const;
@@ -90,6 +91,8 @@ public:
     std::size_t shadowCount() const { return shadowCount_; }
     bool shadowSupport() const { return stencilBits_>=8; }
     bool shadowsUsed() const { return shadowsUsed_; }
+    double eyeGain() const {return exposure_;}
+    double meteredLux() const {return meterLux_;}
     const Lighting& illumination() const { return lighting_; }
     std::size_t riverTriangles() const { return riverTriangles_; }
     std::uint64_t waterSurfaceRebuilds() const {return waterSurface_.rebuilds();}
@@ -134,7 +137,7 @@ private:
     std::unordered_map<std::uint64_t,Vec3> grassActors_;
     bool grassGroundDirty_=true;
     void prepareGrass(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,double speed,Vec3 eye);
-    void buildTerrain(const World& world,const Explorer& explorer,const Hydrology& water,double seconds);
+    void buildTerrain(const World& world,const Explorer& explorer,const Hydrology& water,double seconds,const Flora& flora);
     void uploadTerrain(TerrainMesh mesh);
     void adoptTerrain(TerrainMesh mesh);
     struct SceneMesh {TerrainMesh terrain;PlantMesh plants;GrassMesh grass;Flora flora;Vec3 sun;std::vector<Triangle> shadows;bool hasShadows=false;};
@@ -191,6 +194,9 @@ private:
     GLuint geologyGlobe_=0;
     std::optional<Config> geologyConfig_;
     double terrainStep_=2, terrainEyeHeight_=0;
+    CanopyCover canopy_;
+    double canopyAge_=0;
+    bool canopyYoung_=false,canopySites_=false;
     bool dirty_=true, globeDirty_=true;
     std::future<SceneMesh> terrainJob_;
     std::optional<MeshUpload> meshUpload_;
@@ -206,6 +212,12 @@ private:
     bool weatherDirty_=true,lastGlobalClouds_=true;
     std::size_t rainCount_=0,lightningCount_=0,stormMarkerCount_=0;
     Lighting lighting_;
+    SkyTable skyTable_;
+    EyeAdaptation eye_;
+    DirectLight keyLight_{};
+    double exposure_=1,meterLux_=0;
+    Color skyAt(Vec3 direction) const {return exposedColor(skyTable_.sample(lighting_,direction),exposure_);}
+    void drawMoon(bool globe);
     PhenomenaState phenomena_;
     PhenomenaForcing phenomenaForcing_;
     double phenomenaSeconds_=0;

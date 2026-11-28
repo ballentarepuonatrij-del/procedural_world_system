@@ -160,9 +160,9 @@ std::string Renderer::device() const {
     const auto* vendor=glGetString(GL_RENDERER);
     return vendor ? reinterpret_cast<const char*>(vendor) : "unknown";
 }
-void Renderer::buildTerrain(const World& world,const Explorer& explorer,const Hydrology& water,double seconds) {
+void Renderer::buildTerrain(const World& world,const Explorer& explorer,const Hydrology& water,double seconds,const Flora& flora) {
     DrawTimer timer{timings_.terrain};
-    uploadTerrain(makeTerrainMesh(world,water,explorer.up(),explorer.altitude(),seconds));
+    uploadTerrain(makeTerrainMesh(world,water,explorer.up(),explorer.altitude(),seconds,2,&flora));
 }
 void Renderer::uploadTerrain(TerrainMesh mesh) {
     discardUpload();
@@ -182,6 +182,7 @@ void Renderer::uploadTerrain(TerrainMesh mesh) {
     adoptTerrain(std::move(mesh));
 }
 void Renderer::adoptTerrain(TerrainMesh mesh) {
+    canopy_=std::move(mesh.canopy);canopyYoung_=mesh.youngFlora;canopyAge_=mesh.canopyAge;canopySites_=mesh.canopySites;
     anchor_=mesh.anchor;east_=mesh.east;north_=mesh.north;terrainStep_=mesh.spacing;terrainEyeHeight_=mesh.eyeHeight;
     waterRevision_=mesh.waterRevision;waterSteps_=mesh.waterSteps;snowRevision_=mesh.snowRevision;lastTerrainTime_=mesh.seconds;
     terrainCasters_=std::move(mesh.casters);waterVertices_=std::move(mesh.waterVertices);waterTriangles_=std::move(mesh.waterTriangles);
@@ -386,7 +387,7 @@ void Renderer::drawSky(const World& world,const Explorer& explorer,const ViewSta
     if(!view.skyEnabled || (!view.globe && explorer.underwater())) return;
     if(stars_.empty() || starSeed_!=world.config().seed) {starSeed_=world.config().seed;stars_=starCatalog(starSeed_);}
     glPushAttrib(GL_ALL_ATTRIB_BITS);
-    glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_LIGHTING);glDisable(GL_FOG);glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_LIGHTING);glDisable(GL_FOG);glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);
     glMatrixMode(GL_PROJECTION);glPushMatrix();glMatrixMode(GL_MODELVIEW);glPushMatrix();
     const double fov=view.globe ? GlobeCamera::fov : radians(72),aspect=static_cast<double>(view.width)/view.height;
     perspective(fov,aspect,.1,2000);
@@ -395,25 +396,41 @@ void Renderer::drawSky(const World& world,const Explorer& explorer,const ViewSta
     const auto right=normalized(cross(forward,up)),vertical=normalized(cross(right,forward));
     camera({},forward,up);
     if(!view.globe) {
-        glBegin(GL_QUADS);
-        for(int row=0;row<24;++row) for(int col=0;col<64;++col) {
-            for(const auto xy:std::array<std::array<int,2>,4>{{{col,row},{col+1,row},{col+1,row+1},{col,row+1}}}) {
-                const auto p=direction(-pi/2+pi*xy[1]/24,tau*xy[0]/64);const auto color=skyColor(lighting_,p);
-                glColor3f(color.r,color.g,color.b);glVertex3d(p.x*1000,p.y*1000,p.z*1000);
+        // Local altitude rings resolve the thin antisolar band at every latitude.
+        static const auto dome=[] {
+            constexpr std::array altitudes{-90.,-45.,-15.,-4.,-1.,0.,1.,2.,4.,6.,9.,13.,18.,25.,35.,48.,62.,76.,90.};
+            std::array<std::array<Vec3,65>,altitudes.size()> rings{};
+            for(std::size_t y=0;y<rings.size();++y) for(int x=0;x<=64;++x)
+                rings[y][x]=direction(radians(altitudes[y]),tau*x/64);
+            return rings;
+        }();
+        const auto eastAxis=east(up),northAxis=north(up);
+        for(std::size_t y=1;y<dome.size();++y) {
+            glBegin(GL_TRIANGLE_STRIP);
+            for(int x=0;x<=64;++x) for(auto row:{y-1,y}) {
+                const auto v=dome[row][x];const auto p=eastAxis*v.x+up*v.y+northAxis*v.z;
+                const auto color=skyAt(p);glColor3f(color.r,color.g,color.b);glVertex3d(p.x*1000,p.y*1000,p.z*1000);
             }
+            glEnd();
         }
-        glEnd();
     }
     const double visibility=view.globe ? 1 : lighting_.starVisibility;
     if(visibility>.001) {
+        const double angle=-siderealAngle(world.config(),view.seconds),cs=std::cos(angle),sn=std::sin(angle);
+        const double limit=view.globe ? 7.0 : 7*std::sqrt(visibility)-.65*std::max(0.,std::log2(4/exposure_));
+        const double tangent=std::tan(fov/2);
         glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE);glEnable(GL_POINT_SMOOTH);
         for(const auto& star:stars_) {
-            const auto p=inertialToPlanet(star.inertialDirection,world.config(),view.seconds);
-            const double height=std::asin(clamp(dot(p,explorer.up()),-1.0,1.0)),depth=dot(p,forward);
+            if(star.magnitude>limit+.5) continue;
+            const auto v=star.inertialDirection;
+            const Vec3 p{cs*v.x+sn*v.z,v.y,cs*v.z-sn*v.x};
+            const double depth=dot(p,forward);
+            if(depth<=0 || std::abs(dot(p,right))>depth*tangent*aspect || std::abs(dot(p,vertical))>depth*tangent) continue;
+            const double height=std::asin(clamp(dot(p,explorer.up()),-1.0,1.0));
             if(!view.globe && height<lighting_.horizon) continue;
-            if(depth<=0 || std::abs(dot(p,right))>depth*std::tan(fov/2)*aspect || std::abs(dot(p,vertical))>depth*std::tan(fov/2)) continue;
             const double extinction=view.globe ? 1 : std::exp(-.06*relativeAirMass(height)*lighting_.airDensity);
-            const double strength=visibility*extinction*clamp(std::pow(10.,-.15*(star.magnitude-1)),.08,1.0);
+            const double strength=std::sqrt(visibility)*extinction*(1-smoothstep(limit-.5,limit+.5,star.magnitude))*
+                clamp(std::pow(10.,-.16*(star.magnitude-1)),.06,1.0);
             glPointSize(static_cast<float>(star.magnitude<1.5 ? 2.7 : (star.magnitude<3 ? 1.8 : 1.0)));
             glColor4f(star.color.r,star.color.g,star.color.b,static_cast<float>(strength));
             glBegin(GL_POINTS);glVertex3d(p.x*999,p.y*999,p.z*999);glEnd();++starCount_;
@@ -436,8 +453,33 @@ void Renderer::drawSky(const World& world,const Explorer& explorer,const ViewSta
         }
         glEnd();
     }
+    if(dot(forward,lighting_.moon.direction)>0) drawMoon(view.globe);
     if(!view.globe) drawAtmosphericSky(world,explorer,view);
     glMatrixMode(GL_MODELVIEW);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);glPopAttrib();
+}
+void Renderer::drawMoon(bool globe) {
+    const auto& m=lighting_.moon;
+    if(!globe && (m.elevation<lighting_.horizon-m.angularRadius || lighting_.moonTransmission<.0001)) return;
+    const auto right=east(m.direction),vertical=normalized(cross(right,m.direction));
+    const double radius=std::tan(m.angularRadius);
+    const auto background=globe ? Color{} : skyAt(m.direction);
+    const double transmission=globe ? 1. : lighting_.moonTransmission;
+    const auto emit=[&](double ring,int sector) {
+        const double angle=tau*sector/32,x=ring*std::cos(angle),y=ring*std::sin(angle);
+        const Vec3 tangent=right*x+vertical*y;
+        const Vec3 normal=tangent-m.direction*std::sqrt(std::max(0.,1-ring*ring));
+        const double lit=std::max(0.,dot(normal,lighting_.sun));
+        const double radiance=transmission*(.95*std::sqrt(lit)+.010*(1-m.illuminated));
+        const auto p=m.direction+tangent*radius;
+        glColor3f(static_cast<float>(std::min(1.,background.r+radiance)),
+                  static_cast<float>(std::min(1.,background.g+.97*radiance)),static_cast<float>(std::min(1.,background.b+.88*radiance)));
+        glVertex3d(p.x*998,p.y*998,p.z*998);
+    };
+    for(int ring=0;ring<7;++ring) {
+        glBegin(GL_TRIANGLE_STRIP);
+        for(int sector=0;sector<=32;++sector) {emit(ring/7.,sector);emit((ring+1)/7.,sector);}
+        glEnd();
+    }
 }
 void Renderer::drawAtmosphericSky(const World& world,const Explorer& explorer,const ViewState& view) {
     DrawTimer timer{timings_.phenomena};
@@ -572,7 +614,7 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
             });
         }
     }
-    if(!shadowCount_ && deerShadows_.empty()) return;
+    if((!shadowCount_ && deerShadows_.empty()) || dot(sun,shadowSun_)<std::cos(radians(6))) return;
     shadowsUsed_=true;
     glPushAttrib(GL_ALL_ATTRIB_BITS);
     glDisable(GL_LIGHTING);glDisable(GL_FOG);glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);
@@ -638,32 +680,64 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
     if(simulation.weather.cloudsEnabled() && explorer.altitude()<simulation.weather.layerAltitude()) {
         conditions.cloudWater=simulation.weather.sample(explorer.up()).cloudWater;
         const auto eye=explorer.up()*(world.config().radius+explorer.altitude());
-        const double shell=world.config().radius+simulation.weather.layerAltitude(),along=dot(eye,sun.sunDirection);
-        const double distance=-along+std::sqrt(std::max(0.0,along*along+shell*shell-dot(eye,eye)));
-        const auto cloudPoint=normalized(eye+sun.sunDirection*distance);const auto air=simulation.weather.sample(cloudPoint);
-        conditions.sunCloudWater=air.available ? air.cloudWater : simulation.global.sample(cloudPoint).cloud;
+        const double shell=world.config().radius+simulation.weather.layerAltitude();
+        const auto cloudAlong=[&](Vec3 direction) {
+            const double along=dot(eye,direction);
+            if(along<0) return conditions.cloudWater;
+            const double distance=-along+std::sqrt(std::max(0.,along*along+shell*shell-dot(eye,eye)));
+            const auto point=normalized(eye+direction*distance);
+            const auto air=simulation.weather.sample(point);
+            return air.available ? air.cloudWater : simulation.global.sample(point).cloud;
+        };
+        conditions.sunCloudWater=cloudAlong(sun.sunDirection);
+        conditions.moonCloudWater=cloudAlong(moonPosition(world.config(),explorer.up(),explorer.altitude(),view.seconds).direction);
     }
-    if(snowAir.fallingMmH>.1) {conditions.cloudWater=std::max(conditions.cloudWater,1.5);conditions.sunCloudWater=std::max(conditions.sunCloudWater,1.5);}
+    if(snowAir.fallingMmH>.1) {
+        conditions.cloudWater=std::max(conditions.cloudWater,1.5);
+        conditions.sunCloudWater=std::max(conditions.sunCloudWater,1.5);
+        conditions.moonCloudWater=std::max(conditions.moonCloudWater.value_or(0.),1.5);
+    }
     if(phenomena_.enabled && view.phenomenon!=Phenomenon::Natural) {
-        conditions.cloudWater=phenomenaForcing_.cloudWater;conditions.sunCloudWater=phenomenaForcing_.sunCloudWater;conditions.rainMmH=phenomenaForcing_.rainMmH;
+        conditions.cloudWater=phenomenaForcing_.cloudWater;conditions.sunCloudWater=phenomenaForcing_.sunCloudWater;
+        conditions.moonCloudWater=conditions.cloudWater;conditions.rainMmH=phenomenaForcing_.rainMmH;
     }
     lighting_=lighting(world.config(),explorer.up(),view.seconds,conditions);shadowsUsed_=false;starCount_=0;
     const double whiteout=clamp(1-snowAir.visibility/3000,0.,.92);
-    const float snowLight=static_cast<float>(.22+.55*lighting_.daylight);
+    const float snowLight=static_cast<float>(.008+.75*lighting_.daylight+.09*std::sqrt(lighting_.moonLux));
     const auto snowySky=[&](Color c){return Color{static_cast<float>(mix(c.r,snowLight,whiteout)),static_cast<float>(mix(c.g,snowLight*1.02,whiteout)),static_cast<float>(mix(c.b,snowLight*1.05,whiteout))};};
     lighting_.horizonColor=snowySky(lighting_.horizonColor);lighting_.zenith=snowySky(lighting_.zenith);lighting_.starVisibility*=1-whiteout;
     const double haze=clamp(1-phenomena_.visibility/3000,0.,.96);
-    const float hazeLight=static_cast<float>(.24+.66*lighting_.daylight);
+    const float hazeLight=static_cast<float>(.008+.82*lighting_.daylight+.09*std::sqrt(lighting_.moonLux));
     const auto hazySky=[&](Color c,double amount) {return Color{static_cast<float>(mix(c.r,phenomena_.haze.r*hazeLight,amount)),static_cast<float>(mix(c.g,phenomena_.haze.g*hazeLight,amount)),static_cast<float>(mix(c.b,phenomena_.haze.b*hazeLight,amount))};};
     lighting_.horizonColor=hazySky(lighting_.horizonColor,haze);lighting_.zenith=hazySky(lighting_.zenith,haze*.85);lighting_.starVisibility*=1-haze;
     const float transmission=static_cast<float>(1-haze*.85);
     lighting_.sunlight={lighting_.sunlight.r*transmission,lighting_.sunlight.g*transmission,lighting_.sunlight.b*transmission};lighting_.direct*=transmission;
-    const double daylight=lighting_.daylight*(1-.55*lighting_.cloudCover);
+    lighting_.moonlight={lighting_.moonlight.r*transmission,lighting_.moonlight.g*transmission,lighting_.moonlight.b*transmission};
+    lighting_.moonTransmission*=transmission;lighting_.moonLux*=transmission;lighting_.sunLux*=transmission;
+    keyLight_=mainLight(lighting_);
+    skyTable_.update(lighting_);
     const bool wireframe=view.surfaceStyle==SurfaceStyle::Wireframe && !view.globe;
     const auto liquid=liquidAt(world,&water,&simulation.motion,explorer.up());
     const bool submerged=explorer.underwater() && !view.globe;
     const double diveDepth=submerged ? std::max(0.0,liquid.level-explorer.altitude()) : 0;
-    const double waterLight=std::exp(-0.045*diveDepth)*(0.015+0.985*daylight);
+    meterLux_=lighting_.skyLux+lighting_.sunLux+lighting_.moonLux;
+    if(explorer.underground()) {
+        const auto cave=world.caveSite(explorer.up());
+        meterLux_=(lighting_.skyLux+.12*(lighting_.sunLux+lighting_.moonLux))*(cave ? cave->skyView(explorer.up()) : 0.);
+    } else if(!view.globe && !dirty_ && !canopy_.empty()) {
+        const auto position=(explorer.up()-anchor_)*world.config().radius;
+        const auto cover=canopy_.skyView(dot(position,east_),dot(position,north_));
+        if(cover<1) meterLux_*=mix(cover,1.,smoothstep(2.,std::max(4.,maximumPlantHeight_),explorer.altitude()-world.surface(explorer.up())));
+    }
+    if(submerged) meterLux_*=std::exp(-.16*diveDepth);
+    if((explorer.underground() || submerged) && view.headlamp) meterLux_+=35;
+    exposure_=view.globe ? 1. : eye_.update(meterLux_,view.realSeconds);
+    keyLight_.color=exposedColor(keyLight_.color,exposure_);
+    const auto ambient=exposedColor(lighting_.ambient,exposure_);
+    const auto lampGain=static_cast<float>(std::sqrt(exposure_));
+    const double daylight=clamp(ambient.g+keyLight_.color.g*std::max(0.,dot(keyLight_.direction,explorer.up())),0.,1.);
+    const double waterLight=std::exp(-0.045*diveDepth)*daylight;
+    const bool castShadows=view.shadowsEnabled && shadowSupport() && !submerged && keyLight_.color.g>.002 && dot(keyLight_.direction,explorer.up())>0;
     const GLfloat waterFog[]{0.015f*static_cast<float>(waterLight),0.14f*static_cast<float>(waterLight),0.19f*static_cast<float>(waterLight),1};
     if(submerged) glClearColor(waterFog[0],waterFog[1],waterFog[2],1);
     else if(wireframe) glClearColor(0.008f,0.014f,0.035f,1);
@@ -671,9 +745,9 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
     glStencilMask(255);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
     drawSky(world,explorer,view);
     glEnable(GL_DEPTH_TEST); glEnable(GL_LIGHTING); glDisable(GL_BLEND); glDisable(GL_LIGHT1);
-    const GLfloat sunColor[]{view.globe ? 1.f : lighting_.sunlight.r*static_cast<float>(submerged ? .35*waterLight : 1),
-        view.globe ? .98f : lighting_.sunlight.g*static_cast<float>(submerged ? .75*waterLight : 1),
-        view.globe ? .95f : lighting_.sunlight.b*static_cast<float>(submerged ? waterLight : 1),1};
+    const GLfloat sunColor[]{view.globe ? 1.f : keyLight_.color.r*static_cast<float>(submerged ? .35*waterLight : 1),
+        view.globe ? .98f : keyLight_.color.g*static_cast<float>(submerged ? .75*waterLight : 1),
+        view.globe ? .95f : keyLight_.color.b*static_cast<float>(submerged ? waterLight : 1),1};
     glLightfv(GL_LIGHT0,GL_DIFFUSE,sunColor);
     if(view.globe) {
         grassDraw_.visibility=0;grassPainter_.draw(grass_,grassField_,grassDraw_);grassPlayer_.reset();grassActors_.clear();
@@ -683,8 +757,8 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         camera(view.globeCamera.outward*GlobeCamera::distance,-view.globeCamera.outward,view.globeCamera.up);
         const GLfloat light[]{static_cast<float>(sun.sunDirection.x),static_cast<float>(sun.sunDirection.y),static_cast<float>(sun.sunDirection.z),0};
         glLightfv(GL_LIGHT0,GL_POSITION,light);
-        const GLfloat ambient[]{0.006f,0.010f,0.018f,1};
-        glLightModelfv(GL_LIGHT_MODEL_AMBIENT,ambient);
+        const GLfloat orbitFill[]{0.006f,0.010f,0.018f,1};
+        glLightModelfv(GL_LIGHT_MODEL_AMBIENT,orbitFill);
         glDisable(GL_FOG);
         if(geology) {glDisable(GL_LIGHTING);drawGeologyGlobe(world);}
         else {glCallList(globe_);glDisable(GL_LIGHTING);drawGlobalWeather(simulation.global,view);drawGlobalWater(world,view);}
@@ -704,8 +778,9 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             else ++terrainDiscarded_;
         }
         advanceUpload(simulation.flora);
-        if(dirty_) buildTerrain(world,explorer,water,view.seconds);
-        else if(!terrainJob_.valid() && !meshUpload_ && (waterRevision_!=water.revision() || snowRevision_!=water.snow.revision() || (water.enabled() && water.steps()-waterSteps_>=150) ||
+        const bool canopyChanged=canopySites_ && (canopyYoung_!=simulation.flora.young() || std::abs(canopyAge_-simulation.flora.days())>=90);
+        if(dirty_) buildTerrain(world,explorer,water,view.seconds,simulation.flora);
+        else if(!terrainJob_.valid() && !meshUpload_ && (canopyChanged || waterRevision_!=water.revision() || snowRevision_!=water.snow.revision() || (water.enabled() && water.steps()-waterSteps_>=150) ||
            length(explorer.up()-anchor_)*world.config().radius>std::max(12.0,terrainStep_*4) ||
            std::abs(explorer.altitude()-terrainEyeHeight_)>std::max(32.0,terrainStep_*4) ||
            terrainSpacing(world,explorer.up(),explorer.altitude(),flightDetailStep_)!=terrainStep_ || std::abs(view.seconds-lastTerrainTime_)>900)) {
@@ -714,9 +789,9 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             // previous mesh stays visible while the next snapshot is prepared.
             if(world.modules().enabled(Module::Rivers)) (void)world.waterNetwork();
             terrainJobEpoch_=terrainEpoch_;++terrainJobs_;
-            const bool shadows=view.shadowsEnabled && shadowSupport() && !submerged && lighting_.direct>.002 && dot(sun.sunDirection,explorer.up())>0;
-            terrainJob_=std::async(std::launch::async,[worldCopy=world,waterCopy=water,flora=simulation.flora,observer=explorer.up(),altitude=explorer.altitude(),seconds=view.seconds,step=flightDetailStep_,shadows,sunlight=sun.sunDirection] {
-                SceneMesh scene;scene.terrain=makeTerrainMesh(worldCopy,waterCopy,observer,altitude,seconds,step);scene.flora=flora;
+            const bool shadows=castShadows;
+            terrainJob_=std::async(std::launch::async,[worldCopy=world,waterCopy=water,flora=simulation.flora,observer=explorer.up(),altitude=explorer.altitude(),seconds=view.seconds,step=flightDetailStep_,shadows,sunlight=keyLight_.direction] {
+                SceneMesh scene;scene.terrain=makeTerrainMesh(worldCopy,waterCopy,observer,altitude,seconds,step,&flora);scene.flora=flora;
                 const auto& mesh=scene.terrain;const auto local=[&](Vec3 p){return Vec3{dot(p,mesh.east),dot(p,mesh.anchor),dot(p,mesh.north)};};
                 scene.sun=local(sunlight);scene.hasShadows=shadows;
                 scene.plants=makePlantMesh(mesh.plants,mesh.anchor,mesh.east,mesh.north,worldCopy.config().radius,flora);
@@ -738,21 +813,21 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         camera(eye,local(explorer.forward()),local(explorer.up()));
         if(submerged && view.headlamp) {
             glEnable(GL_LIGHT1);
-            const GLfloat lamp[]{static_cast<float>(eye.x),static_cast<float>(eye.y),static_cast<float>(eye.z),1},color[]{0.95f,0.94f,0.82f,1},black[]{0,0,0,1};
+            const GLfloat lamp[]{static_cast<float>(eye.x),static_cast<float>(eye.y),static_cast<float>(eye.z),1},color[]{.95f*lampGain,.94f*lampGain,.82f*lampGain,1},black[]{0,0,0,1};
             glLightfv(GL_LIGHT1,GL_POSITION,lamp); glLightfv(GL_LIGHT1,GL_DIFFUSE,color); glLightfv(GL_LIGHT1,GL_AMBIENT,black);
             glLightf(GL_LIGHT1,GL_CONSTANT_ATTENUATION,1); glLightf(GL_LIGHT1,GL_LINEAR_ATTENUATION,0.02f); glLightf(GL_LIGHT1,GL_QUADRATIC_ATTENUATION,0.0015f);
         }
-        const Vec3 localSun=local(sun.sunDirection);
+        const Vec3 localSun=local(keyLight_.direction);
         const GLfloat light[]{static_cast<float>(localSun.x),static_cast<float>(localSun.y),static_cast<float>(localSun.z),0};
         glLightfv(GL_LIGHT0,GL_POSITION,light);
-        const GLfloat ambient[]{lighting_.ambient.r,lighting_.ambient.g,lighting_.ambient.b,1};
-        glLightModelfv(GL_LIGHT_MODEL_AMBIENT,ambient);
+        const GLfloat fill[]{ambient.r,ambient.g,ambient.b,1};
+        glLightModelfv(GL_LIGHT_MODEL_AMBIENT,fill);
         if(submerged) {
-            const GLfloat dim[]{0.02f,static_cast<float>(0.10*waterLight),static_cast<float>(0.15*waterLight),1}; glLightModelfv(GL_LIGHT_MODEL_AMBIENT,dim);
+            const GLfloat dim[]{static_cast<float>(.025*waterLight),static_cast<float>(0.10*waterLight),static_cast<float>(0.15*waterLight),1}; glLightModelfv(GL_LIGHT_MODEL_AMBIENT,dim);
             glEnable(GL_FOG); glFogfv(GL_FOG_COLOR,waterFog); glFogi(GL_FOG_MODE,GL_EXP);
             glFogf(GL_FOG_DENSITY,static_cast<float>(0.045+std::min(0.3,liquid.sediment*0.01)));
         } else if(atmosphere && !wireframe) {
-            const auto color=skyColor(lighting_,normalized(explorer.forward()-explorer.up()*dot(explorer.forward(),explorer.up())));
+            const auto color=skyAt(normalized(explorer.forward()-explorer.up()*dot(explorer.forward(),explorer.up())));
             const GLfloat fog[]{color.r,color.g,color.b,1};
             glEnable(GL_FOG); glFogfv(GL_FOG_COLOR,fog); glFogi(GL_FOG_MODE,GL_EXP2);
             const double snowFog=snowAir.visibility<100000 ? 1.978/snowAir.visibility : 0;
@@ -761,8 +836,8 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         } else glDisable(GL_FOG);
         {
             DrawTimer timer{timings_.optics};
-            materials_.prepare(world,water,anchor_,east_,north_,1-smoothstep(400,1800,travelSpeed),simulation.motion,sun.sunDirection,explorer.altitude(),view.causticsEnabled && !wireframe);
-            waterEffects_.prepare(anchor_,east_,north_,water.directionAt(0,0),world.config().radius,.16+.84*lighting_.daylight);
+            materials_.prepare(world,water,anchor_,east_,north_,1-smoothstep(400,1800,travelSpeed),simulation.motion,sun.sunDirection,explorer.altitude(),view.causticsEnabled && !wireframe && !keyLight_.lunar && lighting_.direct>.002);
+            waterEffects_.prepare(anchor_,east_,north_,water.directionAt(0,0),world.config().radius,daylight);
         }
         const bool showGrid=view.surfaceStyle!=SurfaceStyle::Natural;
         if(showGrid) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.0f,1.0f); }
@@ -777,18 +852,20 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         glLightModeli(GL_LIGHT_MODEL_TWO_SIDE,GL_TRUE);
         prepareGrass(world,explorer,simulation,view,travelSpeed,eye);
         {DrawTimer timer{timings_.foliage};foliagePainter_.draw(wireframe ? 1 : 0);}
-        prepareFauna(world,explorer,simulation.fauna,view.shadowsEnabled && shadowSupport() && !submerged && lighting_.direct>.002,sun.sunDirection);
+        prepareFauna(world,explorer,simulation.fauna,castShadows,keyLight_.direction);
         emitFauna();
         {DrawTimer timer{timings_.grass};grassPainter_.draw(grass_,grassField_,grassDraw_);}
         glLightModeli(GL_LIGHT_MODEL_TWO_SIDE,GL_FALSE);
         if(caveCount_>0) {
             glPushAttrib(GL_ENABLE_BIT|GL_LIGHTING_BIT);
             glDisable(GL_LIGHT0); glDisable(GL_FOG);
-            const GLfloat dark[]{0.008f,0.010f,0.014f,1}; glLightModelfv(GL_LIGHT_MODEL_AMBIENT,dark);
+            const float bounce=static_cast<float>(.12*std::max(0.,dot(keyLight_.direction,explorer.up())));
+            const GLfloat entrance[]{ambient.r+bounce*keyLight_.color.r,ambient.g+bounce*keyLight_.color.g,ambient.b+bounce*keyLight_.color.b,1};
+            glLightModelfv(GL_LIGHT_MODEL_AMBIENT,entrance);
             if(view.headlamp) {
                 glEnable(GL_LIGHT1);
                 const GLfloat lamp[]{static_cast<float>(eye.x),static_cast<float>(eye.y),static_cast<float>(eye.z),1};
-                const GLfloat color[]{1.0f,0.94f,0.80f,1},black[]{0,0,0,1};
+                const GLfloat color[]{lampGain,.94f*lampGain,.80f*lampGain,1},black[]{0,0,0,1};
                 glLightfv(GL_LIGHT1,GL_POSITION,lamp); glLightfv(GL_LIGHT1,GL_DIFFUSE,color); glLightfv(GL_LIGHT1,GL_AMBIENT,black);
                 glLightf(GL_LIGHT1,GL_CONSTANT_ATTENUATION,1); glLightf(GL_LIGHT1,GL_LINEAR_ATTENUATION,0.015f);
                 glLightf(GL_LIGHT1,GL_QUADRATIC_ATTENUATION,0.0018f);
@@ -796,7 +873,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,detailTexture_); materials_.begin(!wireframe);glCallList(caves_);materials_.end(); glDisable(GL_TEXTURE_2D);
             glPopAttrib(); // Restore the outdoor fog and light before the shadow receiver pass.
         }
-        if(view.shadowsEnabled && shadowSupport() && !submerged && lighting_.direct>.002 && dot(sun.sunDirection,explorer.up())>0)
+        if(castShadows)
             drawShadows(localSun,!wireframe);
         glDisable(GL_POLYGON_OFFSET_FILL); glEnable(GL_COLOR_MATERIAL);
         glDisable(GL_TEXTURE_2D); if(!submerged) glDisable(GL_FOG); glDisable(GL_LIGHTING);
@@ -823,7 +900,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         if(phenomena_.visibility<100000 && !wireframe) glEnable(GL_FOG);
         drawWater(world,explorer,simulation,view,daylight);
         drawRivers(world,explorer,simulation,view,daylight);
-        if(!submerged) {drawWeather(world,explorer,simulation,view,daylight);drawSnow(world,explorer,simulation,lighting_.daylight);drawDust(world,explorer);}
+        if(!submerged) {drawWeather(world,explorer,simulation,view,daylight);drawSnow(world,explorer,simulation,daylight);drawDust(world,explorer);}
     }
     tone_.apply(view.width,view.height,view.gamma,view.brightness);
     drawHud(world,explorer,simulation,view);
@@ -836,7 +913,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
     const auto local=[&](Vec3 p) { return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)}; };
     const double radius=world.config().radius,sea=world.config().seaLevel;
     const Vec3 origin=anchor_*radius,eye=explorer.up()*(radius+explorer.altitude());
-    const Vec3 sun=orbit(world.config(),view.seconds).sunDirection;
+    const Vec3 sun=keyLight_.direction;
     auto& vertices=waterFrame_;auto& triangles=waterDraw_;
     vertices.resize(waterVertices_.size());triangles.clear();waterActiveTriangles_.clear();
     waterSurface_.update(world,water,waterVertices_,waterTriangles_,anchor_,east_,north_);
@@ -874,18 +951,18 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
         const Vec3 reflected=normal*(2*dot(normal,sun))-sun;
         const double shine=explorer.underwater() ? 0 : std::pow(std::max(0.0,dot(reflected,towardEye)),72);
         const double mud=ground.available ? 1-std::exp(-ground.sedimentKgM3/12) : 0;
-        const double light=.16+.84*daylight;
+        const double light=daylight;
         const Color clear=v.wetland ? Color{.12f,.20f,.10f} : v.inland ? Color{.035f,.24f,.22f} : Color{0.025f,0.29f,0.37f};
         const Color silt{0.39f,0.29f,0.12f};
-        const auto sky=skyColor(lighting_,normal*(2*dot(normal,towardEye))-towardEye);
+        const auto sky=skyAt(normal*(2*dot(normal,towardEye))-towardEye);
         Color color=wire ? Color{0.035f,0.11f,0.18f} : Color{
-            static_cast<float>(mix(mix(clear.r,silt.r,mud)*light,sky.r,fresnel)+shine*lighting_.sunlight.r*.75),
-            static_cast<float>(mix(mix(clear.g,silt.g,mud)*light,sky.g,fresnel)+shine*lighting_.sunlight.g*.75),
-            static_cast<float>(mix(mix(clear.b,silt.b,mud)*light,sky.b,fresnel)+shine*lighting_.sunlight.b*.75)};
+            static_cast<float>(mix(mix(clear.r,silt.r,mud)*light,sky.r,fresnel)+shine*keyLight_.color.r*.75),
+            static_cast<float>(mix(mix(clear.g,silt.g,mud)*light,sky.g,fresnel)+shine*keyLight_.color.g*.75),
+            static_cast<float>(mix(mix(clear.b,silt.b,mud)*light,sky.b,fresnel)+shine*keyLight_.color.b*.75)};
         double alpha=(0.20+0.75*(1-std::exp(-std::max(0.0,depth)*0.2))+0.45*fresnel)*smoothstep(0,0.035,depth);
         if(!wire && ice.cover>0) {
             const double opaque=1-ice.transmission;
-            color={static_cast<float>(mix(color.r,mix(.16,.70,opaque)*light+shine*.28,ice.cover)),static_cast<float>(mix(color.g,mix(.35,.82,opaque)*light+shine*.28,ice.cover)),static_cast<float>(mix(color.b,mix(.43,.88,opaque)*light+shine*.28,ice.cover))};
+            color={static_cast<float>(mix(color.r,mix(.16,.70,opaque)*light+shine*.28*keyLight_.color.r,ice.cover)),static_cast<float>(mix(color.g,mix(.35,.82,opaque)*light+shine*.28*keyLight_.color.g,ice.cover)),static_cast<float>(mix(color.b,mix(.43,.88,opaque)*light+shine*.28*keyLight_.color.b,ice.cover))};
             alpha=mix(alpha,(.18+.78*opaque+.25*fresnel)*smoothstep(0,.035,depth),ice.cover);
         }
         vertices[i]={local(position-origin),color,static_cast<float>(clamp(alpha,0.0,0.98)),depth};
@@ -975,7 +1052,7 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
     const auto atlas=world.waterNetwork();const double radius=world.config().radius;
     const auto local=[&](Vec3 p) {const auto r=p-anchor_*radius;return Vec3{dot(r,east_),dot(r,anchor_),dot(r,north_)};};
     const Vec3 eye=explorer.up()*(radius+explorer.altitude());
-    const double clock=simulation.motion.seconds(),light=.22+.78*daylight;
+    const double clock=simulation.motion.seconds(),light=daylight;
     const bool moving=world.modules().enabled(Module::WaterMotion);
     const auto vector=[&](Vec3 p){return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)};};
     const ViewFrustum frustum(local(eye),vector(explorer.forward()),vector(explorer.up()),radians(72),
@@ -1002,14 +1079,17 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
         if(line.shaded) return;
         for(auto& v:line.vertices) {
             const auto toward=normalized(eye-v.world);const double fresnel=.02+.98*std::pow(1-std::abs(dot(toward,v.up)),5);
-            const auto sky=skyColor(lighting_,v.up*(2*dot(v.up,toward))-toward);
+            const auto sky=skyAt(v.up*(2*dot(v.up,toward))-toward);
             v.color={static_cast<float>(mix(.055*light,sky.r,fresnel)),static_cast<float>(mix(.28*light,sky.g,fresnel)),static_cast<float>(mix(.30*light,sky.b,fresnel))};
+            const auto reflected=v.up*(2*dot(v.up,toward))-toward;
+            const float glint=static_cast<float>(.65*std::pow(std::max(0.,dot(reflected,keyLight_.direction)),90));
             v.alpha=static_cast<float>(clamp((.32+.55*(1-std::exp(-v.depth*.6))+.3*fresnel)*smoothstep(0,.025,v.depth),0.,.96));
             if(v.ice.cover>0) {
                 const double opaque=1-v.ice.transmission;
                 v.color={static_cast<float>(mix(v.color.r,mix(.16,.70,opaque)*light,v.ice.cover)),static_cast<float>(mix(v.color.g,mix(.35,.82,opaque)*light,v.ice.cover)),static_cast<float>(mix(v.color.b,mix(.43,.88,opaque)*light,v.ice.cover))};
                 v.alpha=static_cast<float>(mix(v.alpha,(.18+.78*opaque+.25*fresnel)*smoothstep(0,.025,v.depth),v.ice.cover));
             }
+            v.color.r+=glint*keyLight_.color.r;v.color.g+=glint*keyLight_.color.g;v.color.b+=glint*keyLight_.color.b;
         }
         line.shaded=true;riverShadedVertices_+=line.vertices.size();
     };
@@ -1166,9 +1246,10 @@ void Renderer::drawWeather(const World& world,const Explorer& explorer,const Sim
     if(!wire) glEnable(GL_FOG);
     glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,cloudTexture_);
     glBegin(GL_QUADS);
+    const auto cloudColor=exposedColor(lighting_.cloudColor,exposure_);
     for(const auto& s:sprites) {
         if(wire) glColor4f(0.12f,0.46f,0.62f,s.alpha*0.70f);
-        else glColor4f(lighting_.cloudColor.r*s.shade,lighting_.cloudColor.g*s.shade,lighting_.cloudColor.b*s.shade,s.alpha);
+        else glColor4f(cloudColor.r*s.shade,cloudColor.g*s.shade,cloudColor.b*s.shade,s.alpha);
         const Vec3 horizontal=right*s.size,vertical=up*(s.size*0.68);
         const auto emit=[](Vec3 p,double u,double v) { glTexCoord2d(u,v); glVertex3d(p.x,p.y,p.z); };
         emit(s.center-horizontal-vertical,0,0); emit(s.center+horizontal-vertical,1,0);
@@ -1240,7 +1321,7 @@ void Renderer::drawSnow(const World& world,const Explorer& explorer,const Simula
     const auto vector=[&](Vec3 p) {return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)};};
     const auto eye=explorer.up()*(world.config().radius+explorer.altitude());
     const auto right=vector(explorer.right()),up=vector(normalized(cross(explorer.right(),explorer.forward())));
-    const float light=static_cast<float>(.38+.62*daylight);
+    const float light=static_cast<float>(.006+.97*daylight);
     glPushAttrib(GL_ALL_ATTRIB_BITS);glDisable(GL_LIGHTING);glDisable(GL_FOG);glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,snowTexture_);glBegin(GL_QUADS);
@@ -1267,7 +1348,7 @@ void Renderer::drawDust(const World& world,const Explorer& explorer) {
     const auto vector=[&](Vec3 p) {return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)};};
     const auto eye=explorer.up()*(world.config().radius+explorer.altitude());
     const auto right=vector(explorer.right()),up=vector(normalized(cross(explorer.right(),explorer.forward())));
-    const float light=static_cast<float>(.3+.7*lighting_.daylight);
+    const float light=static_cast<float>(.008+.9*exposedColor(lighting_.ambient,exposure_).g);
     glPushAttrib(GL_ALL_ATTRIB_BITS);glDisable(GL_LIGHTING);glDisable(GL_FOG);glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,cloudTexture_);glBegin(GL_QUADS);
@@ -1461,7 +1542,7 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(w-340,h-185,"SHIFT faster   SPACE jump / up",white);
         text(w-340,h-164,"CTRL down      WHEEL flight speed",white);
         text(w-340,h-143,"F5 save  F9 load  CTRL+S seed",white);
-        text(w-340,h-122,"F6 atmosphere / HOME landing",white);
+        text(w-340,h-122,"SHIFT+T sky   F6 weather   HOME landing",white);
         text(w-340,h-101,"F7 rivers  X forests  J rocks  G geology",muted);
         text(w-340,h-80,"F4 lakes F10 coast F11 deer F12 snow",mint);
     }

@@ -29,6 +29,19 @@ std::vector<SurfaceObject> surfaceObjects(const World& world, Vec3 center,
 // Fixed sites include dormant seeds. Geometry caches can age these without
 // regenerating the planet or moving roots as the observer moves.
 std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double radius,bool groundCover=true);
+struct TreeProxySite {SurfaceObject tree;float weight;int stride;bool woodland=false;};
+double treeModelRange(std::uint64_t id);
+class DistantTreeCatalogue {
+public:
+    DistantTreeCatalogue(const World& world,Vec3 center);
+    bool covers(const World& world,Vec3 observer) const;
+    std::vector<TreeProxySite> visible(Vec3 observer,bool nearModels) const;
+private:
+    Config config_;
+    Vec3 center_;
+    unsigned modules_;
+    std::array<std::vector<TreeProxySite>,5> sites_;
+};
 SurfaceObject grownObject(SurfaceObject site,const Flora* flora=nullptr);
 Landmark findGrove(const World& world);
 Landmark findForest(const World& world,Biome biome,double seconds=79*86400);

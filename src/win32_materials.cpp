@@ -13,7 +13,7 @@ template<class T> T entry(const char* name) {
 }
 constexpr const char* vertexShader=R"GLSL(#version 120
 uniform mat3 worldBasis,waterBasis;
-uniform vec3 origin,waterOrigin,opticalOrigin,causticOrigin;
+uniform vec3 origin,waterOrigin,opticalOrigin,causticOrigin,landscapeOrigin;
 uniform vec4 waterGrid;
 uniform float radius,sunEnabled,lampEnabled,causticStrength;
 varying vec3 texPosition,worldNormal,eyePosition,eyeNormal,illumination;
@@ -36,7 +36,9 @@ void main() {
         illumination+=gl_LightSource[1].diffuse.rgb*max(dot(eyeNormal,normalize(delta)),0.0)*falloff;
     }
     worldNormal=worldBasis*gl_Normal;
-    texPosition=(worldBasis*gl_Vertex.xyz+origin)/8.0;
+    vec3 worldOffset=worldBasis*gl_Vertex.xyz;
+    texPosition=(worldOffset+origin)/8.0;
+    gl_TexCoord[0]=vec4((worldOffset+landscapeOrigin)/8192.0,gl_Normal.y);
     vec3 hyd=waterBasis*gl_Vertex.xyz+waterOrigin;
     causticReceiver=vec4(0.0);
     if(causticStrength>0.001) {
@@ -56,7 +58,7 @@ void main() {
 }
 )GLSL";
 constexpr const char* fragmentShader=R"GLSL(#version 120
-uniform sampler2D patterns,moisture,waterOptics,causticMap,bedSequence;
+uniform sampler2D patterns,moisture,waterOptics,causticMap,bedSequence,landscapeMap;
 uniform vec3 sandstone,shale,limestone;
 uniform vec4 opticalRange;
 uniform vec3 opticalSun,causticAxes;
@@ -98,17 +100,24 @@ void main() {
     vec4 w=max(weights,vec4(0.0));w/=max(dot(w,vec4(1.0)),0.001);
     float distanceToEye=length(eyePosition);
     float detail=0.0;
-    // Uniform branch: no microtexture work in very fast flight. Keep diffuse
-    // illumination on the vertices, as in the original renderer, to bound cost.
-    if(detailStrength>0.001) {
-        vec3 axis=abs(worldNormal);axis*=axis;axis*=axis;
-        axis/=max(axis.x+axis.y+axis.z,0.001);
+    vec3 axis=abs(worldNormal);axis*=axis;axis*=axis;
+    axis/=max(axis.x+axis.y+axis.z,0.001);
+    if(detailStrength>0.001 && distanceToEye<240.0) {
         vec4 grain=texture2D(patterns,texPosition.yz)*axis.x+
                    texture2D(patterns,texPosition.zx)*axis.y+
                    texture2D(patterns,texPosition.xy)*axis.z;
-        float height=dot(grain,w)-0.5;
-        float nearDetail=(1.0-smoothstep(80.0,240.0,distanceToEye))*detailStrength;
-        detail=height*nearDetail;
+        detail=(dot(grain,w)-0.5)*(1.0-smoothstep(80.0,240.0,distanceToEye))*detailStrength;
+    }
+    float landscapeFade=smoothstep(90.0,420.0,distanceToEye);
+    float exposure=0.0;
+    if(landscapeFade>0.0) {
+        vec3 p=gl_TexCoord[0].xyz;
+        vec4 broad=texture2D(landscapeMap,p.yz)*axis.x+texture2D(landscapeMap,p.zx)*axis.y+texture2D(landscapeMap,p.xy)*axis.z;
+        vec4 middle=texture2D(landscapeMap,p.zy*8.0+0.31)*axis.x+texture2D(landscapeMap,p.xz*8.0+0.31)*axis.y+texture2D(landscapeMap,p.yx*8.0+0.31)*axis.z;
+        vec4 scale=mix(middle,broad,0.52);
+        detail+=landscapeFade*(dot(w,scale)-0.50)*1.45;
+        exposure=landscapeFade*w.w*smoothstep(0.055,0.42,1.0-gl_TexCoord[0].w)
+            *(1.0-smoothstep(0.34,0.52,scale.r))*0.58;
     }
     float wetness=backgroundWetness;
     if(waterEnabled>0.5 && waterUV.x>0.0 && waterUV.y>0.0 && waterUV.x<1.0 && waterUV.y<1.0) {
@@ -125,7 +134,7 @@ void main() {
         clear*=(1.0-smoothstep(0.18,0.60,footprint))*(1.0-smoothstep(500.0,850.0,distanceToEye));
         dry=mix(dry,sedimentColor(profile.x,profile.y)*profile.z,clear);
     }
-    vec3 albedo=dry*dark*(1.0+detail*1.5);
+    vec3 albedo=mix(dry,vec3(0.36,0.36,0.35),exposure)*dark*(1.0+detail*1.5);
     vec3 color=albedo*illumination;
     if(causticStrength>0.001 && sunEnabled>0.5 && distanceToEye<180.0 &&
        waterUV.x>0.0 && waterUV.y>0.0 && waterUV.x<1.0 && waterUV.y<1.0) {
@@ -181,15 +190,15 @@ struct TerrainMaterials::Impl {
     bool waterDirty=true;
     std::uint64_t wetSteps=0,wetRevision=0,wetSeed=0;
     Vec3 wetAnchor{};double wetX=0,wetZ=0;
-    std::array<GLint,17> uniforms{};
+    std::array<GLint,18> uniforms{};
     GLuint opticsTexture=0,causticTexture=0;GLint previousOptics=0,previousCaustic=0;
-    GLuint bedTexture=0;GLint previousBed=0;
+    GLuint bedTexture=0,landscapeTexture=0;GLint previousBed=0,previousLandscape=0;
     std::optional<std::uint64_t> bedSeed;
     CausticMap waterRays,iceRays;WaterOpticsMap optics;
     Vec3 lastSun{},iceSun{};double lastTime=-1e30,lastRoughness=-1;
     std::uint64_t opticalUpdates=0;bool opticsActive=false,iceMapReady=false;
     std::optional<std::uint64_t> opticalSeed;
-    ~Impl() {if(program) deleteProgram(program);for(auto id:{texture,wetTexture,opticsTexture,causticTexture,bedTexture}) if(id) glDeleteTextures(1,&id);}
+    ~Impl() {if(program) deleteProgram(program);for(auto id:{texture,wetTexture,opticsTexture,causticTexture,bedTexture,landscapeTexture}) if(id) glDeleteTextures(1,&id);}
     void prepareBeds(std::uint64_t seed) {
         if(bedSeed==seed) return;
         const auto sequence=sedimentSequenceSeed(seed);
@@ -220,18 +229,22 @@ struct TerrainMaterials::Impl {
         GLint previous=0;glGetIntegerv(0x8B8D,&previous);use(program);
         integer(location(program,"patterns"),0);integer(location(program,"moisture"),1);
         integer(location(program,"waterOptics"),2);integer(location(program,"causticMap"),3);
-        integer(location(program,"bedSequence"),4);
+        integer(location(program,"bedSequence"),4);integer(location(program,"landscapeMap"),5);
         for(auto rock:{Rock::Sandstone,Rock::Shale,Rock::Limestone}) {
             const auto color=rockBaseColor(rock);
             vector3(location(program,rockName(rock).data()),color.r,color.g,color.b);
         }
-        constexpr std::array names{"worldBasis","waterBasis","origin","waterOrigin","waterGrid","radius","sunEnabled","lampEnabled","fogMode","waterEnabled","detailStrength","opticalOrigin","opticalRange","opticalSun","causticStrength","causticOrigin","causticAxes"};
+        constexpr std::array names{"worldBasis","waterBasis","origin","waterOrigin","waterGrid","radius","sunEnabled","lampEnabled","fogMode","waterEnabled","detailStrength","opticalOrigin","opticalRange","opticalSun","causticStrength","causticOrigin","causticAxes","landscapeOrigin"};
         for(std::size_t i=0;i<names.size();++i) uniforms[i]=location(program,names[i]);
         use(static_cast<GLuint>(previous));
         glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
         int level=0;for(const auto& mip:makeMaterialTexture()) glTexImage2D(GL_TEXTURE_2D,level++,GL_RGBA,mip.size,mip.size,0,GL_RGBA,GL_UNSIGNED_BYTE,mip.rgba.data());
+        glGenTextures(1,&landscapeTexture);glBindTexture(GL_TEXTURE_2D,landscapeTexture);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        level=0;for(const auto& mip:makeMaterialTexture(256,true)) glTexImage2D(GL_TEXTURE_2D,level++,GL_RGBA,mip.size,mip.size,0,GL_RGBA,GL_UNSIGNED_BYTE,mip.rgba.data());
         glGenTextures(1,&wetTexture);glBindTexture(GL_TEXTURE_2D,wetTexture);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812F);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812F);
@@ -259,7 +272,25 @@ std::uint64_t TerrainMaterials::causticUpdates() const {return impl_ ? impl_->op
 bool TerrainMaterials::causticsActive() const {return impl_ && impl_->opticsActive;}
 void TerrainMaterials::vertex(const TerrainVertex& v) const {
     const bool shader=impl_ && impl_->program;
-    const auto color=shader ? v.color : wetMaterialColor(v.color,v.material);
+    auto color=shader ? v.color : wetMaterialColor(v.color,v.material);
+    const double rangeSquared=v.position.x*v.position.x+v.position.z*v.position.z;
+    if(!shader && rangeSquared>90.*90.) {
+        // In fixed-function OpenGL the broad albedo is sampled during list upload.
+        // The mesh's UVs are in quarter-metres of planet coordinates.
+        static const auto landscape=makeMaterialTexture(64,true).front();
+        const double x=v.u/32.,y=v.v/32.;
+        const int ix=static_cast<int>(std::floor(x)),iy=static_cast<int>(std::floor(y));
+        const double fx=x-ix,fy=y-iy;
+        const auto texel=[&](int u,int t) {
+            const auto base=static_cast<std::size_t>(((t&63)*64+(u&63))*4);
+            double tone=0;
+            for(std::size_t c=0;c<4;++c) tone+=v.material.weights[c]*landscape.rgba[base+c]/255.;
+            return tone;
+        };
+        const double tone=mix(mix(texel(ix,iy),texel(ix+1,iy),fx),mix(texel(ix,iy+1),texel(ix+1,iy+1),fx),fy);
+        const auto gain=static_cast<float>(1+1.3*(tone-.5)*smoothstep(90,420,std::sqrt(rangeSquared)));
+        color={color.r*gain,color.g*gain,color.b*gain};
+    }
     glColor3f(color.r,color.g,color.b);glNormal3d(v.normal.x,v.normal.y,v.normal.z);
     glTexCoord3d(v.u,v.v,v.skyView);
     if(!shader) {
@@ -284,6 +315,8 @@ void TerrainMaterials::prepare(const World& world,const Hydrology& water,Vec3 an
         p.matrix(id,1,GL_FALSE,values);
     };
     setMatrix(p.uniforms[0],eastAxis,anchor,northAxis);setVector(p.uniforms[2],materialOrigin(anchor*world.config().radius));
+    const Vec3 planetOrigin=anchor*world.config().radius;
+    setVector(p.uniforms[17],{std::remainder(planetOrigin.x,8192.),std::remainder(planetOrigin.y,8192.),std::remainder(planetOrigin.z,8192.)});
     const Vec3 hyd=water.directionAt(0,0),he=east(hyd),hn=north(hyd);
     const auto project=[&](Vec3 v){return Vec3{dot(v,he),dot(v,hn),dot(v,hyd)};};
     setMatrix(p.uniforms[1],project(eastAxis),project(anchor),project(northAxis));
@@ -347,6 +380,7 @@ void TerrainMaterials::begin(bool enabled) {
     p.active(0x84C1);glGetIntegerv(GL_TEXTURE_BINDING_2D,&p.previousWetTexture);glBindTexture(GL_TEXTURE_2D,p.wetTexture);p.active(0x84C0);
     p.active(0x84C2);glGetIntegerv(GL_TEXTURE_BINDING_2D,&p.previousOptics);glBindTexture(GL_TEXTURE_2D,p.opticsTexture);
     p.active(0x84C3);glGetIntegerv(GL_TEXTURE_BINDING_2D,&p.previousCaustic);glBindTexture(GL_TEXTURE_2D,p.causticTexture);p.active(0x84C0);
+    p.active(0x84C5);glGetIntegerv(GL_TEXTURE_BINDING_2D,&p.previousLandscape);glBindTexture(GL_TEXTURE_2D,p.landscapeTexture);
     p.active(0x84C4);glGetIntegerv(GL_TEXTURE_BINDING_2D,&p.previousBed);glBindTexture(GL_TEXTURE_2D,p.bedTexture);p.active(0x84C0);
     p.use(p.program);p.real(p.uniforms[6],glIsEnabled(GL_LIGHT0) ? 1.f : 0.f);p.real(p.uniforms[7],glIsEnabled(GL_LIGHT1) ? 1.f : 0.f);
     GLint fog=0;glGetIntegerv(GL_FOG_MODE,&fog);p.real(p.uniforms[8],!glIsEnabled(GL_FOG) ? 0.f : fog==GL_EXP ? 1.f : 2.f);
@@ -357,6 +391,7 @@ void TerrainMaterials::end() {
     if(!impl_->bound) return;
     auto& p=*impl_;p.use(static_cast<GLuint>(p.previousProgram));p.active(0x84C1);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousWetTexture));
     p.active(0x84C2);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousOptics));p.active(0x84C3);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousCaustic));
+    p.active(0x84C5);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousLandscape));
     p.active(0x84C4);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousBed));
     p.active(0x84C0);glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(p.previousTexture));p.active(static_cast<GLenum>(p.previousActive));p.bound=false;
 }

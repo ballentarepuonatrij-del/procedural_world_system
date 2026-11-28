@@ -478,6 +478,7 @@ public:
                 << "\nmaterial_backend=" << renderer_->materialBackend()
                 << "\nsurface_style=" << surfaceStyleName(view_.surfaceStyle)
                 << "\ndetail_objects=" << renderer_->detailCount()
+                << "\ndistant_trees=" << renderer_->distantTreeCount() << "\nhorizon_triangles=" << renderer_->horizonTriangles() << "\ndistant_clouds=" << renderer_->distantCloudCount()
                 << "\ncloud_sprites=" << renderer_->cloudCount() << "\nweather_steps=" << simulation_.weather.steps()
                 << "\nwind_tracers=" << view_.windTracers << "\npaused=" << view_.paused
                 << "\nrender_mean_ms=" << renderTime/std::max(1,frames) << "\nrender_max_ms=" << longestRender << '\n';

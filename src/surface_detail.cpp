@@ -113,10 +113,7 @@ std::vector<SurfaceObject> surfaceObjects(const World& world,Vec3 center,double 
     std::erase_if(sites,[](const auto& o) { return o.height<.015; });
     return sites;
 }
-std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double radius,bool groundCover) {
-    if(!std::isfinite(radius) || radius<=0 || radius>600 ||
-       !std::isfinite(length(center)) || length(center)<0.5)
-        throw std::invalid_argument("Surface detail requires a finite direction and radius in (0,600] m");
+static std::vector<SurfaceObject> collectSites(const World& world,Vec3 center,double radius,bool groundCover,int stride,double minimum,bool treesOnly,std::vector<bool>* forests=nullptr) {
     std::vector<SurfaceObject> result;
     if(!world.modules().enabled(Module::SurfaceDetail)) return result;
     center=normalized(center);
@@ -131,18 +128,24 @@ std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double ra
         for(std::size_t faceIndex=0;faceIndex<faces.size();++faceIndex) {
             const Vec3 face=faces[faceIndex];
             const double facing=dot(center,face);
-            if(facing<0.5) continue;
+            if(facing<1/std::sqrt(3.)-reach/planetRadius) continue;
             const Vec3 reference=std::abs(face.y)<0.5 ? Vec3{0,1,0} : Vec3{0,0,1};
             const Vec3 right=normalized(cross(reference,face)), down=cross(right,face);
             const double cx=dot(center,right)*planetRadius/facing, cy=dot(center,down)*planetRadius/facing;
             // In a cube's own face chart the gnomonic projection expands
             // distances by at most 3; the margin covers curvature and cell jitter.
-            const double bound=reach*3.1+cell;
+            const double bound=reach/std::pow(std::max(.25,facing-reach/planetRadius),2)+cell;
             const auto firstX=static_cast<std::int64_t>(std::floor(std::max(-planetRadius,cx-bound)/cell));
             const auto lastX=static_cast<std::int64_t>(std::floor(std::min(planetRadius,cx+bound)/cell));
             const auto firstY=static_cast<std::int64_t>(std::floor(std::max(-planetRadius,cy-bound)/cell));
             const auto lastY=static_cast<std::int64_t>(std::floor(std::min(planetRadius,cy+bound)/cell));
-            for(auto y=firstY;y<=lastY;++y) for(auto x=firstX;x<=lastX;++x) {
+            const auto blockStart=[&](std::int64_t i){return i-(i%stride+stride)%stride;};
+            for(auto by=blockStart(firstY);by<=lastY;by+=stride) for(auto bx=blockStart(firstX);bx<=lastX;bx+=stride) {
+                auto x=bx,y=by;
+                if(stride>1) {
+                    const auto block=hash64(hash64(seed+faceIndex+6*layer)^hash64(static_cast<std::uint64_t>(bx))^hash64(static_cast<std::uint64_t>(by)+0xba51ULL));
+                    x+=static_cast<int>(randomUnit(block)*stride);y+=static_cast<int>(randomUnit(block+1)*stride);
+                }
                 auto id=hash64(seed^hash64(faceIndex+layer*6));
                 id=hash64(id^static_cast<std::uint64_t>(x));
                 id=hash64(id^static_cast<std::uint64_t>(y));
@@ -150,7 +153,8 @@ std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double ra
                 const double py=(static_cast<double>(y)+0.18+0.64*randomUnit(id+1))*cell;
                 if(px < -planetRadius || px>=planetRadius || py < -planetRadius || py>=planetRadius) continue;
                 const Vec3 p=normalized(face*planetRadius+right*px+down*py);
-                if(length(p-center)*planetRadius>reach) continue;
+                const double distance=length(p-center)*planetRadius;
+                if(distance>reach || distance<=minimum) continue;
                 // Correct the cube projection's area distortion statistically.
                 const double area=std::pow(dot(p,face),3);
                 if(randomUnit(id+2)>area) continue;
@@ -160,6 +164,12 @@ std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double ra
                 const double depth=habitat.ocean ? world.config().seaLevel-habitat.elevation : habitat.waterDepth;
                 if(habitat.ocean && (depth<.5 || depth>30)) continue;
                 if(const auto site=world.caveSite(p); site && site->protectedGround(p)) continue;
+                if(treesOnly) {
+                    if(habitat.ocean || (habitat.freshwater && depth>.35) || habitat.temperature<=267 || habitat.temperature>=315 || habitat.precipitation<=180) continue;
+                    const bool forest=forestBiome(habitat.biome);
+                    const double frequency=layer==2 ? .90 : forest ? .82 : habitat.wetness>.4 ? .42 : habitat.biome==Biome::Grassland ? .12 : 0.;
+                    if(randomUnit(id+3)>=frequency) continue;
+                }
                 const double h=habitat.elevation;
                 const double dx=(world.elevation(normalized(p+east(p)*(2/planetRadius)))-h)/2;
                 const double dy=(world.elevation(normalized(p+north(p)*(2/planetRadius)))-h)/2;
@@ -198,6 +208,7 @@ std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double ra
                         object.height=0.7+0.8*randomUnit(id+5); object.radius=object.height*0.75;
                     } else continue;
                 }
+                if(treesOnly && object.kind!=DetailKind::Tree) continue;
                 if(object.kind!=DetailKind::Rock) {
                     const double rockiness=clamp(.5+.6*patches.value(p*(planetRadius/47)+Vec3{3,7,2}),0.0,1.0);
                     std::array<double,speciesCount> weights{};
@@ -230,10 +241,55 @@ std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double ra
                     if((traits.aquatic && !freshwaterPlant(object.species)) || object.species==Species::Pondweed) object.height=std::min(object.height,depth*.85);
                     object.radius=object.height*traits.widthRatio;
                     object.evergreen=coniferSpecies(object.species);
-                    object.flowerCycle=flowerCycle(object.species,id,world.config(),p,habitat);
+                    if(!treesOnly) object.flowerCycle=flowerCycle(object.species,id,world.config(),p,habitat);
                 }
-                result.push_back(object);
+                result.push_back(object);if(forests) forests->push_back(woods);
             }
+        }
+    }
+    return result;
+}
+std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double radius,bool groundCover) {
+    if(!std::isfinite(radius) || radius<=0 || radius>600 || !std::isfinite(length(center)) || length(center)<.5)
+        throw std::invalid_argument("Surface detail requires a finite direction and radius in (0,600] m");
+    return collectSites(world,center,radius,groundCover,1,-1,false);
+}
+double treeModelRange(std::uint64_t id) {return 245+110*randomUnit(id+947);}
+namespace {
+struct TreeBand {double low,solid,fade,high;int stride;};
+constexpr std::array<TreeBand,5> treeBands{{{0,0,600,780,1},{600,780,1400,1750,3},
+    {1400,1750,2800,3400,6},{2800,3400,5400,6500,12},{5400,6500,9300,11500,24}}};
+constexpr double catalogueMargin=320;
+unsigned habitatModules(const World& world) {
+    unsigned mask=0;
+    for(unsigned i=0;i<moduleCount;++i) if(world.modules().enabled(static_cast<Module>(i))) mask|=1U<<i;
+    return mask;
+}
+}
+DistantTreeCatalogue::DistantTreeCatalogue(const World& world,Vec3 center)
+    : config_(world.config()),center_(center),modules_(habitatModules(world)) {
+    if(!world.modules().enabled(Module::SurfaceDetail) || !world.modules().enabled(Module::Biomes)) return;
+    for(std::size_t level=0;level<treeBands.size();++level) {
+        const auto b=treeBands[level];
+        std::vector<bool> forests;
+        const auto sites=collectSites(world,center,b.high+catalogueMargin,false,b.stride,b.low-catalogueMargin,true,&forests);
+        sites_[level].reserve(sites.size());
+        for(std::size_t i=0;i<sites.size();++i) sites_[level].push_back({sites[i],1,b.stride,forests[i]});
+    }
+}
+bool DistantTreeCatalogue::covers(const World& world,Vec3 observer) const {
+    return config_==world.config() && modules_==habitatModules(world) && length(observer-center_)*config_.radius<catalogueMargin;
+}
+std::vector<TreeProxySite> DistantTreeCatalogue::visible(Vec3 observer,bool nearModels) const {
+    std::vector<TreeProxySite> result;
+    for(std::size_t level=0;level<treeBands.size();++level) {
+        const auto b=treeBands[level];
+        for(const auto& site:sites_[level]) {
+            const double range=length(site.tree.up-observer)*config_.radius;
+            if((nearModels && range<=420) || range>=b.high || range<b.low) continue;
+            const double weight=(level ? smoothstep(b.low,b.solid,range) : 1)*(1-smoothstep(b.fade,b.high,range));
+            if(weight<.005) continue;
+            result.push_back(site);result.back().weight=static_cast<float>(weight);
         }
     }
     return result;

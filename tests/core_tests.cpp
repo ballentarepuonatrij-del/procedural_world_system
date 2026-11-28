@@ -10,6 +10,8 @@
 #include "planet/shadows.hpp"
 #include "planet/rivers.hpp"
 #include "planet/terrain_mesh.hpp"
+#include "planet/distant_clouds.hpp"
+#include "planet/tree_impostors.hpp"
 #include "planet/water_view.hpp"
 #include "planet/caustics.hpp"
 #include "planet/landscape.hpp"
@@ -61,7 +63,9 @@ void walkTo(Explorer& explorer,const World& world,Vec3 target,const Hydrology* w
 #include "ice_tests.hpp"
 #include "caustic_tests.hpp"
 #include "geology_tests.hpp"
+#include "distant_tests.hpp"
 void registerTests() {
+    registerDistantTests();
     registerGeologyTests();
     registerFoliageTests();
     registerIceTests();

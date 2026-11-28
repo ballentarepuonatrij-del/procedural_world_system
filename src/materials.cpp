@@ -69,11 +69,25 @@ double materialRoughness(const SurfaceMaterial& m) {
 Vec3 materialOrigin(Vec3 p) {
     return {std::remainder(p.x,materialPeriod),std::remainder(p.y,materialPeriod),std::remainder(p.z,materialPeriod)};
 }
-std::vector<MaterialMip> makeMaterialTexture(int size) {
+std::vector<MaterialMip> makeMaterialTexture(int size,bool landscape) {
     if(size<16 || size>1024 || (size&(size-1))) throw std::invalid_argument("Material texture size must be a power of two from 16 to 1024");
     std::vector<MaterialMip> levels;levels.push_back({size,std::vector<unsigned char>(static_cast<std::size_t>(size*size*4))});
     for(int y=0;y<size;++y) for(int x=0;x<size;++x) {
         const double u=(x+.5)/size,v=(y+.5)/size;
+        if(landscape) {
+            const double broad=tileNoise(u,v,6,812),fold=tileNoise(u,v,16,113),talus=tileNoise(u,v,48,184);
+            const double crevice=1-smoothstep(.015,.22,std::abs(fold-.50));
+            const double ridge=1-smoothstep(.02,.25,std::abs(broad-.48));
+            const double warpedU=u+.035*(fold-.5),warpedV=v+.04*(broad-.5);
+            const double rubble=tileNoise(warpedU,warpedV,96,714)-.5;
+            const double fissure=1-smoothstep(.015,.12,std::abs(tileNoise(warpedU,warpedV,48,516)-.5));
+            const double brokenRock=.34*rubble-.15*(fissure-.24);
+            const std::array values{.49+.55*(broad-.5)+.32*(talus-.5)-.24*crevice+.14*ridge+brokenRock,
+                .49+.65*(fold-.5)+.36*(talus-.5)+.30*(broad-.5),
+                .5+.60*(broad-.5)+.32*(fold-.5),.54+.45*(broad-.5)+.24*(talus-.5)-.18*crevice+.55*brokenRock};
+            for(std::size_t c=0;c<4;++c) levels[0].rgba[static_cast<std::size_t>((y*size+x)*4)+c]=static_cast<unsigned char>(std::lround(clamp(values[c],0.,1.)*255));
+            continue;
+        }
         const double broad=tileNoise(u,v,8,171),fine=tileNoise(u,v,64,291),grit=tileNoise(u,v,128,318);
         const double vein=1-smoothstep(.015,.095,std::abs(tileNoise(u,v,12,432)-.5));
         const double rock=.55+.27*(broad-.5)+.14*(fine-.5)-.20*vein;

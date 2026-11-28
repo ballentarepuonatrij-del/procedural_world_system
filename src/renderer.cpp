@@ -1,4 +1,5 @@
 #include "planet/renderer.hpp"
+#include "planet/tree_impostors.hpp"
 #include <chrono>
 #include <array>
 #include <fstream>
@@ -50,8 +51,37 @@ GLuint makeFont(HDC dc,int size,int weight) {
     if (!ok) { if (base) glDeleteLists(base,96); throw std::runtime_error("Cannot create OpenGL font"); }
     return base;
 }
-// Small meshes in metres, generated into one cached display list. The same
-// triangles are reused for the solid and wireframe passes.
+GLuint makeTreeTexture() {
+    GLuint texture=0;
+    glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    auto texels=makeTreeAtlas();
+    for(int size=treeTileSize*treeAtlasTiles,level=0;size>=1;size/=2,++level) {
+        glTexImage2D(GL_TEXTURE_2D,level,GL_RGBA,size,size,0,GL_RGBA,GL_UNSIGNED_BYTE,texels.data());
+        if(size==1) break;
+        std::vector<LeafPixel> mip(static_cast<std::size_t>(size*size/4));
+        for(int y=0;y<size/2;++y) for(int x=0;x<size/2;++x) {
+            std::array<unsigned,4> sum{};
+            for(int j=0;j<2;++j) for(int i=0;i<2;++i) {
+                const auto c=texels[static_cast<std::size_t>((2*y+j)*size+2*x+i)];
+                for(int k=0;k<3;++k) sum[k]+=c[k]*c[3];
+                sum[3]+=c[3];
+            }
+            auto& value=mip[static_cast<std::size_t>(y*size/2+x)];
+            for(int k=0;k<3;++k) value[k]=static_cast<unsigned char>(sum[k]/std::max(1U,sum[3]));
+            value[3]=static_cast<unsigned char>((sum[3]+2)/4);
+        }
+        texels=std::move(mip);
+    }
+    return texture;
+}
+void emitTerrainBatch(const TerrainMaterials& materials,const TerrainMesh& mesh,std::size_t part) {
+    const auto& batch=mesh.batches[part];
+    for(auto i=batch.first;i<batch.first+batch.count;++i) {
+        const auto first=mesh.drawOrder[i];
+        for(unsigned j=0;j<3;++j) materials.vertex(mesh.terrain[first+j]);
+    }
+}
 
 }
 Renderer::Renderer(HDC dc,bool proceduralMaterials,bool grassShaders,bool foliageShaders) {
@@ -60,11 +90,12 @@ Renderer::Renderer(HDC dc,bool proceduralMaterials,bool grassShaders,bool foliag
     grassPainter_.initialize(grassShaders);
     foliagePainter_.initialize(foliageShaders);
     font_=makeFont(dc,15,FW_NORMAL); headingFont_=makeFont(dc,28,FW_BOLD);
-    terrain_=glGenLists(1); terrainGrid_=glGenLists(1); globe_=glGenLists(1); caves_=glGenLists(1);weatherMap_=glGenLists(1);shadows_=glGenLists(1);
+    terrainGrid_=glGenLists(1); globe_=glGenLists(1); caves_=glGenLists(1);weatherMap_=glGenLists(1);shadows_=glGenLists(1);
     waterMap_=glGenLists(1);grass_=glGenLists(1);
-    if (!terrain_ || !terrainGrid_ || !globe_ || !caves_ || !weatherMap_ || !shadows_ || !waterMap_ || !grass_) throw std::runtime_error("Cannot allocate terrain display lists");
+    if (!terrainGrid_ || !globe_ || !caves_ || !weatherMap_ || !shadows_ || !waterMap_ || !grass_) throw std::runtime_error("Cannot allocate terrain display lists");
     glGetIntegerv(GL_STENCIL_BITS,&stencilBits_);
     glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+    treeAtlas_=makeTreeTexture();
     glGenTextures(1,&riverTexture_);glBindTexture(GL_TEXTURE_2D,riverTexture_);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -143,7 +174,7 @@ Renderer::Renderer(HDC dc,bool proceduralMaterials,bool grassShaders,bool foliag
 Renderer::~Renderer() {
     discardSunUpload();if(sunChunks_) glDeleteLists(sunChunks_,sunChunksCount_);
     discardUpload();if(terrainChunks_) glDeleteLists(terrainChunks_,terrainChunksCount_);
-    glDeleteLists(terrain_,1); glDeleteLists(globe_,1);if(geologyGlobe_) glDeleteLists(geologyGlobe_,1);
+    glDeleteLists(globe_,1);if(geologyGlobe_) glDeleteLists(geologyGlobe_,1);
     glDeleteLists(terrainGrid_,1);
     if(localPlantLists_) glDeleteLists(localPlantLists_,localPlantListCount_);
     glDeleteLists(caves_,1);glDeleteLists(grass_,1);
@@ -153,7 +184,7 @@ Renderer::~Renderer() {
     glDeleteTextures(1,&riverTexture_);
     glDeleteLists(font_,96); glDeleteLists(headingFont_,96);
     glDeleteTextures(1,&detailTexture_);
-    glDeleteTextures(1,&cloudTexture_);
+    glDeleteTextures(1,&treeAtlas_);glDeleteTextures(1,&cloudTexture_);
     glDeleteTextures(1,&snowTexture_);
 }
 std::string Renderer::device() const {
@@ -173,15 +204,23 @@ void Renderer::uploadTerrain(TerrainMesh mesh) {
         }
         glEnd();glEndList();
     };
-    compile(terrain_,mesh.terrain);compile(caves_,mesh.caves);
+    if(terrainChunks_) glDeleteLists(terrainChunks_,terrainChunksCount_);
+    terrainChunksCount_=static_cast<GLsizei>(mesh.batches.size());
+    terrainChunks_=glGenLists(terrainChunksCount_);
+    if(terrainChunksCount_ && !terrainChunks_) throw std::runtime_error("Cannot allocate terrain batches");
+    for(std::size_t i=0;i<mesh.batches.size();++i) {
+        glNewList(terrainChunks_+static_cast<GLuint>(i),GL_COMPILE);glBegin(GL_TRIANGLES);
+        emitTerrainBatch(materials_,mesh,i);glEnd();glEndList();
+    }
+    compile(caves_,mesh.caves);
     glNewList(terrainGrid_,GL_COMPILE);glBegin(GL_LINES);
     for(const auto& v:mesh.grid) {glColor4f(.20f,.82f,1.f,v.alpha);glVertex3d(v.position.x,v.position.y,v.position.z);}
     glEnd();glEndList();glNewList(shadows_,GL_COMPILE);glEndList();
-    if(terrainChunks_) glDeleteLists(terrainChunks_,terrainChunksCount_);
-    terrainChunks_=0;terrainChunksCount_=0;
     adoptTerrain(std::move(mesh));
 }
 void Renderer::adoptTerrain(TerrainMesh mesh) {
+    treeViewWidth_=0;treeCatalogue_=std::move(mesh.treeCatalogue);terrainBatches_=std::move(mesh.batches);
+    horizonTriangles_=mesh.horizonTriangles;treeCards_=std::move(mesh.treeCards);
     canopy_=std::move(mesh.canopy);canopyYoung_=mesh.youngFlora;canopyAge_=mesh.canopyAge;canopySites_=mesh.canopySites;
     anchor_=mesh.anchor;east_=mesh.east;north_=mesh.north;terrainStep_=mesh.spacing;terrainEyeHeight_=mesh.eyeHeight;
     waterRevision_=mesh.waterRevision;waterSteps_=mesh.waterSteps;snowRevision_=mesh.snowRevision;lastTerrainTime_=mesh.seconds;
@@ -205,7 +244,7 @@ void Renderer::beginUpload(SceneMesh scene) {
     std::size_t count=0;
     for(std::size_t i=0;i<sizes.size();++i) {
         const auto block=i==4 || i==6 ? foliageBatchVertices : chunk;
-        upload.chunks[i]=(sizes[i]+block-1)/block;count+=upload.chunks[i];
+        upload.chunks[i]=i==0 ? mesh.batches.size() : (sizes[i]+block-1)/block;count+=upload.chunks[i];
     }
     upload.lists=glGenLists(static_cast<GLsizei>(count));
     if(!upload.lists) throw std::runtime_error("Cannot allocate streamed terrain display lists");
@@ -226,8 +265,9 @@ void Renderer::advanceUpload(const Flora& flora) {
         const auto block=section==4 || section==6 ? foliageBatchVertices : chunk;
         const auto first=part*block;
         glNewList(upload.lists+static_cast<GLuint>(upload.next),GL_COMPILE);glBegin(section==2 ? GL_LINES : GL_TRIANGLES);
-        if(section<2) {
-            const auto& vertices=section==0 ? mesh.terrain : mesh.caves;
+        if(section==0) emitTerrainBatch(materials_,mesh,part);
+        else if(section==1) {
+            const auto& vertices=mesh.caves;
             for(std::size_t i=first;i<std::min(first+chunk,vertices.size());++i) {const auto& v=vertices[i];
                 materials_.vertex(v);
             }
@@ -248,7 +288,7 @@ void Renderer::advanceUpload(const Flora& flora) {
         glEnd();glEndList();++upload.next;
     } while(upload.next<count && std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<3);
     if(upload.next<count) return;
-    const std::array<GLuint,7> parents{terrain_,caves_,terrainGrid_,shadows_,0,grass_,0};
+    const std::array<GLuint,7> parents{0,caves_,terrainGrid_,shadows_,0,grass_,0};
     std::array<GLuint,7> firstList{};std::size_t offset=0;
     for(std::size_t section=0;section<parents.size();++section) {
         firstList[section]=upload.lists+static_cast<GLuint>(offset);
@@ -648,7 +688,7 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
     glEnable(GL_STENCIL_TEST);glStencilMask(0);glStencilFunc(GL_NOTEQUAL,0,255);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
     glDepthMask(GL_FALSE);glDepthFunc(GL_LEQUAL);glDisable(GL_BLEND);glEnable(GL_LIGHTING);glDisable(GL_LIGHT0);
     if(textured) {glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,detailTexture_);}
-    materials_.begin(textured);glCallList(terrain_);materials_.end();glDisable(GL_TEXTURE_2D);
+    materials_.begin(textured);glCallLists(static_cast<GLsizei>(visibleTerrain_.size()),GL_UNSIGNED_INT,visibleTerrain_.data());materials_.end();glDisable(GL_TEXTURE_2D);
     glLightModeli(GL_LIGHT_MODEL_TWO_SIDE,GL_TRUE);foliagePainter_.draw(grassDraw_.wireframe ? 1 : 0);emitFauna();
     grassPainter_.draw(grass_,grassField_,grassDraw_);
     glPopAttrib();
@@ -671,7 +711,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
     const auto pack=water.snow.sample(explorer.up());
     const auto snowAir=water.snow.active() && pack.available && explorer.altitude()-pack.bed<100 && !view.globe && !explorer.underground() ?
         water.snow.atmosphere(world,simulation.weather,explorer.up(),pack.bed) : SnowAtmosphere{};
-    cloudCount_=0;waterCount_=0;rainCount_=0;lightningCount_=0;stormMarkerCount_=0;riverTriangles_=0;waterShadedVertices_=0;riverShadedVertices_=0;
+    distantTreesDrawn_=0;distantCloudCount_=0;cloudCount_=0;waterCount_=0;rainCount_=0;lightningCount_=0;stormMarkerCount_=0;riverTriangles_=0;waterShadedVertices_=0;riverShadedVertices_=0;
     glViewport(0,0,view.width,view.height);
     const auto sun=orbit(world.config(),view.seconds);
     const double rain=simulation.weather.sample(explorer.up()).rainRate*3600+simulation.rainExperiment();
@@ -790,8 +830,8 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             if(world.modules().enabled(Module::Rivers)) (void)world.waterNetwork();
             terrainJobEpoch_=terrainEpoch_;++terrainJobs_;
             const bool shadows=castShadows;
-            terrainJob_=std::async(std::launch::async,[worldCopy=world,waterCopy=water,flora=simulation.flora,observer=explorer.up(),altitude=explorer.altitude(),seconds=view.seconds,step=flightDetailStep_,shadows,sunlight=keyLight_.direction] {
-                SceneMesh scene;scene.terrain=makeTerrainMesh(worldCopy,waterCopy,observer,altitude,seconds,step,&flora);scene.flora=flora;
+            terrainJob_=std::async(std::launch::async,[worldCopy=world,waterCopy=water,flora=simulation.flora,observer=explorer.up(),altitude=explorer.altitude(),seconds=view.seconds,step=flightDetailStep_,catalogue=treeCatalogue_,shadows,sunlight=keyLight_.direction] {
+                SceneMesh scene;scene.terrain=makeTerrainMesh(worldCopy,waterCopy,observer,altitude,seconds,step,&flora,catalogue);scene.flora=flora;
                 const auto& mesh=scene.terrain;const auto local=[&](Vec3 p){return Vec3{dot(p,mesh.east),dot(p,mesh.anchor),dot(p,mesh.north)};};
                 scene.sun=local(sunlight);scene.hasShadows=shadows;
                 scene.plants=makePlantMesh(mesh.plants,mesh.anchor,mesh.east,mesh.north,worldCopy.config().radius,flora);
@@ -846,7 +886,15 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             const GLfloat material[]{0.018f,0.030f,0.065f,1};
             glMaterialfv(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE,material);
         } else { glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,detailTexture_); }
-        materials_.begin(!wireframe);glCallList(terrain_);materials_.end();
+        const ViewFrustum terrainFrustum(eye,local(explorer.forward()),local(explorer.up()),radians(72),
+            static_cast<double>(view.width)/view.height,submerged || explorer.underground() ? .08 : .25,400000);
+        visibleTerrain_.clear();
+        for(std::size_t i=0;i<terrainBatches_.size();++i) {
+            const auto& batch=terrainBatches_[i];
+            if(!terrainFrustum.outside(batch.center,batch.radius)) visibleTerrain_.push_back(terrainChunks_+static_cast<GLuint>(i));
+        }
+        glListBase(0);
+        materials_.begin(!wireframe);glCallLists(static_cast<GLsizei>(visibleTerrain_.size()),GL_UNSIGNED_INT,visibleTerrain_.data());materials_.end();
         glDisable(GL_TEXTURE_2D);
         // Leaves and marine blades are thin sheets, lit from either side.
         glLightModeli(GL_LIGHT_MODEL_TWO_SIDE,GL_TRUE);
@@ -875,6 +923,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         }
         if(castShadows)
             drawShadows(localSun,!wireframe);
+        if(!submerged && !explorer.underground()) drawDistantTrees(explorer,view,eye,wireframe);
         glDisable(GL_POLYGON_OFFSET_FILL); glEnable(GL_COLOR_MATERIAL);
         glDisable(GL_TEXTURE_2D); if(!submerged) glDisable(GL_FOG); glDisable(GL_LIGHTING);
         if(showGrid) {
@@ -1216,6 +1265,51 @@ void Renderer::drawGlobalWeather(const GlobalWeather& weather,const ViewState& v
     }
     glLineWidth(1);
 }
+void Renderer::drawDistantTrees(const Explorer& explorer,const ViewState& view,Vec3 eye,bool wireframe) {
+    if(treeCards_.empty()) return;
+    DrawTimer timer{timings_.foliage};
+    const auto local=[&](Vec3 p){return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)};};
+    const auto forward=local(explorer.forward()),up=local(explorer.up()),right=local(explorer.right());
+    const auto screenUp=normalized(cross(right,forward));
+    const ViewFrustum frustum(eye,forward,up,radians(72),static_cast<double>(view.width)/view.height,.25,400000);
+    const auto fill=exposedColor(lighting_.ambient,exposure_);
+    const double sun=.3+.55*std::max(0.,dot(keyLight_.direction,explorer.up()));
+    const Vec3 light=wireframe ? Vec3{.18,.62,.72} : Vec3{fill.r+sun*keyLight_.color.r,fill.g+sun*keyLight_.color.g,fill.b+sun*keyLight_.color.b};
+    if(view.width!=treeViewWidth_ || view.height!=treeViewHeight_ || length(eye-treeEye_)>.25 ||
+       length(forward-treeForward_)>.0004 || length(up-treeUp_)>.0001 || length(light-treeLight_)>.002) {
+        treeEye_=eye;treeForward_=forward;treeUp_=up;treeLight_=light;treeViewWidth_=view.width;treeViewHeight_=view.height;
+        visibleTrees_.clear();treeVertices_.clear();
+        for(std::size_t i=0;i<treeCards_.size();++i) {
+            const auto& t=treeCards_[i];
+            if(!frustum.outside(t.base+up*(t.height*.5),.55*std::hypot(t.width,t.height)))
+                visibleTrees_.emplace_back(dot(t.base-eye,forward),i);
+        }
+        std::sort(visibleTrees_.rbegin(),visibleTrees_.rend());
+        treeVertices_.reserve(visibleTrees_.size()*4);
+        for(const auto& item:visibleTrees_) {
+            const auto& t=treeCards_[item.second];
+            const auto across=right*(.5*t.width),center=t.base+up*(.5*t.height);
+            const double overhead=std::abs(dot(normalized(eye-center),up));
+            const auto vertical=normalized(up*(1-overhead)+screenUp*overhead)*(.5*t.height);
+            const double u=(t.tile%4)*.25,v=(t.tile/4)*.25,pad=.5/(treeTileSize*4);
+            const auto channel=[](double c){return static_cast<unsigned char>(std::lround(clamp(c,0.,1.)*255));};
+            const std::array color{channel(light.x*t.shade),channel(light.y*t.shade),channel(light.z*t.shade),channel(t.opacity)};
+            const auto emit=[&](Vec3 p,double x,double y){treeVertices_.push_back({static_cast<float>(x),static_cast<float>(y),color,
+                static_cast<float>(p.x),static_cast<float>(p.y),static_cast<float>(p.z)});};
+            emit(center-across-vertical,u+pad,v+pad);emit(center+across-vertical,u+.25-pad,v+pad);
+            emit(center+across+vertical,u+.25-pad,v+.25-pad);emit(center-across+vertical,u+pad,v+.25-pad);
+        }
+    }
+    distantTreesDrawn_=treeVertices_.size()/4;
+    if(treeVertices_.empty()) return;
+    glPushAttrib(GL_ALL_ATTRIB_BITS);glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+    glDisable(GL_LIGHTING);glDisable(GL_CULL_FACE);glDisable(GL_POLYGON_OFFSET_FILL);
+    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,treeAtlas_);
+    glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.035f);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    glInterleavedArrays(GL_T2F_C4UB_V3F,sizeof(TreeVertex),treeVertices_.data());
+    glDrawArrays(GL_QUADS,0,static_cast<GLsizei>(treeVertices_.size()));
+    glPopClientAttrib();glPopAttrib();
+}
 void Renderer::drawWeather(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,double daylight) {
     DrawTimer timer{timings_.weather};
     const auto& weather=simulation.weather;
@@ -1225,7 +1319,7 @@ void Renderer::drawWeather(const World& world,const Explorer& explorer,const Sim
     const Vec3 eye=explorer.up()*(world.config().radius+explorer.altitude());
     const Vec3 right=local(explorer.right()),up=local(normalized(cross(explorer.right(),explorer.forward())));
     const bool wire=view.surfaceStyle==SurfaceStyle::Wireframe;
-    struct Sprite { Vec3 center; double distance,size; float alpha,shade; };
+    struct Sprite { Vec3 center; double distance,size,height; float alpha,shade; };
     std::vector<Sprite> sprites;
     if(weather.cloudsEnabled()) for(const auto& p:weather.clouds()) {
         const auto s=weather.sampleLocal(p.x,p.z);
@@ -1233,11 +1327,25 @@ void Renderer::drawWeather(const World& world,const Explorer& explorer,const Sim
         if(!s.available || cloudWater<0.004) continue;
         const Vec3 center=weather.position(p.x,p.z,weather.layerAltitude()+p.height);
         const double depth=dot(center-eye,explorer.forward());
-        if(depth < -p.size || length(center-eye)>Weather::extent) continue;
-        const double edge=1-smoothstep(Weather::extent*0.40,Weather::extent*0.50,std::max(std::abs(p.x),std::abs(p.z)));
+        if(depth < -p.size) continue;
+        const double edge=localCloudWeight(std::hypot(p.x,p.z));
         const float alpha=static_cast<float>((1-std::exp(-cloudWater*7))*edge*0.72);
         if(alpha<0.005f) continue;
-        sprites.push_back({local(center-origin),depth,p.size,alpha,static_cast<float>(0.90+0.10*randomUnit(p.id+8))});
+        sprites.push_back({local(center-origin),depth,p.size,p.size*.68,alpha,static_cast<float>(0.90+0.10*randomUnit(p.id+8))});
+    }
+    const auto forced=phenomena_.enabled && view.phenomenon!=Phenomenon::Natural ? std::optional<double>(phenomenaForcing_.cloudWater) : std::nullopt;
+    distantClouds_.update(world,weather,simulation.global,forced);
+    const double cloudTime=static_cast<double>(weather.steps())*Weather::fixedStep;
+    const ViewFrustum frustum({},local(explorer.forward()),local(explorer.up()),radians(72),static_cast<double>(view.width)/view.height,.1,400000);
+    for(const auto& bank:distantClouds_.banks()) {
+        const double cycle=cloudTime/bank.lifetime+bank.phase,q=cycle-std::floor(cycle);
+        const auto center=bank.position+bank.velocity*((q-.5)*bank.lifetime);
+        const auto delta=center-eye;
+        if(frustum.outside(local(delta),bank.width*1.5)) continue;
+        const double apparent=mix(bank.thickness,bank.width*.75,std::abs(dot(normalized(delta),bank.up)));
+        const auto alpha=static_cast<float>(bank.alpha*smoothstep(0,.10,q)*(1-smoothstep(.90,1,q)));
+        if(alpha<.004f) continue;
+        sprites.push_back({local(center-origin),dot(delta,explorer.forward()),bank.width,apparent,alpha,bank.shade});++distantCloudCount_;
     }
     std::sort(sprites.begin(),sprites.end(),[](const auto& a,const auto& b) { return a.distance>b.distance; });
     cloudCount_=sprites.size();
@@ -1250,7 +1358,7 @@ void Renderer::drawWeather(const World& world,const Explorer& explorer,const Sim
     for(const auto& s:sprites) {
         if(wire) glColor4f(0.12f,0.46f,0.62f,s.alpha*0.70f);
         else glColor4f(cloudColor.r*s.shade,cloudColor.g*s.shade,cloudColor.b*s.shade,s.alpha);
-        const Vec3 horizontal=right*s.size,vertical=up*(s.size*0.68);
+        const Vec3 horizontal=right*s.size,vertical=up*s.height;
         const auto emit=[](Vec3 p,double u,double v) { glTexCoord2d(u,v); glVertex3d(p.x,p.y,p.z); };
         emit(s.center-horizontal-vertical,0,0); emit(s.center+horizontal-vertical,1,0);
         emit(s.center+horizontal+vertical,1,1); emit(s.center-horizontal+vertical,0,1);

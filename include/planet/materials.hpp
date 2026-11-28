@@ -17,7 +17,7 @@ Color wetMaterialColor(Color dry,const SurfaceMaterial& material);
 double materialRoughness(const SurfaceMaterial& material);
 struct MaterialMip {int size;std::vector<unsigned char> rgba;};
 // A single periodic packed texture, generated once, including a complete mip chain.
-std::vector<MaterialMip> makeMaterialTexture(int size=256);
+std::vector<MaterialMip> makeMaterialTexture(int size=256,bool landscape=false);
 constexpr double materialPeriod=8;
 Vec3 materialOrigin(Vec3 planetOrigin);
 } // namespace planet

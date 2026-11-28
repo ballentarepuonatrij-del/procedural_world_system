@@ -33,14 +33,21 @@ struct PlantMesh {
     double heightSum=0,maximumHeight=0;
 };
 PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 east,Vec3 north,double radius,const Flora& flora);
+struct TreeCard {Vec3 base;float width,height,opacity,shade;unsigned tile;};
+struct TerrainBatch {std::size_t first,count;Vec3 center;double radius;};
 struct TerrainMesh {
     Vec3 anchor,east,north;
     CanopyCover canopy;
+    std::size_t horizonTriangles=0;
+    std::vector<TreeCard> treeCards;
+    std::shared_ptr<const DistantTreeCatalogue> treeCatalogue;
     double canopyAge=0;
     bool youngFlora=false,canopySites=false;
     double spacing=2,eyeHeight=0,seconds=0;
     std::uint64_t waterRevision=0,waterSteps=0,snowRevision=0;
     std::vector<TerrainVertex> terrain,caves;
+    std::vector<std::uint32_t> drawOrder;
+    std::vector<TerrainBatch> batches;
     std::vector<GridVertex> grid;
     std::vector<Triangle> casters;
     std::vector<SurfaceWaterVertex> waterVertices;
@@ -50,5 +57,6 @@ struct TerrainMesh {
     std::vector<std::pair<std::size_t,std::size_t>> rivers;
 };
 double terrainSpacing(const World& world,Vec3 observer,double altitude,double minimumStep=2);
-TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 observer,double altitude,double seconds,double minimumStep=2,const Flora* flora=nullptr);
+TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 observer,double altitude,double seconds,double minimumStep=2,const Flora* flora=nullptr,
+                            std::shared_ptr<const DistantTreeCatalogue> catalogue={});
 } // namespace planet

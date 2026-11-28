@@ -3,6 +3,7 @@
 #include "planet/hydrology.hpp"
 #include "planet/globe_camera.hpp"
 #include "planet/lighting.hpp"
+#include "planet/distant_clouds.hpp"
 #include "planet/shadows.hpp"
 #include "planet/rivers.hpp"
 #include "planet/terrain_mesh.hpp"
@@ -65,11 +66,14 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
     void clockChanged() {++terrainEpoch_;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;}
-    void invalidate() { dirty_=true;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;materials_.invalidate();waterSurface_.invalidate();grassField_.clear();foliageField_.clear();grassActors_.clear();grassPlayer_.reset();grassWindShort_={};grassWindTall_={};++terrainEpoch_; }
+    void invalidate() {distantClouds_.invalidate(); dirty_=true;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;materials_.invalidate();waterSurface_.invalidate();grassField_.clear();foliageField_.clear();grassActors_.clear();grassPlayer_.reset();grassWindShort_={};grassWindTall_={};++terrainEpoch_; }
     void draw(const World& world, const Explorer& explorer, const Simulation& simulation,const ViewState& view);
     void capture(const std::filesystem::path& path, int width, int height) const;
     std::string device() const;
     std::size_t detailCount() const { return detailCount_; }
+    std::size_t distantTreeCount() const {return distantTreesDrawn_;}
+    std::size_t distantCloudCount() const {return distantCloudCount_;}
+    std::size_t horizonTriangles() const {return horizonTriangles_;}
     std::size_t cloudCount() const { return cloudCount_; }
     std::size_t waterCount() const { return waterCount_; }
     std::size_t caveCount() const { return caveCount_; }
@@ -164,7 +168,7 @@ private:
     void drawGlobalWater(const World& world,const ViewState& view);
     void drawHud(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view);
     void text(float x,float y,const std::string& value,Color color,bool large=false);
-    GLuint terrain_=0, terrainGrid_=0, globe_=0, font_=0, headingFont_=0, detailTexture_=0;
+    GLuint terrainGrid_=0, globe_=0, font_=0, headingFont_=0, detailTexture_=0;
     GLuint caves_=0,grass_=0,localPlantLists_=0;
     GLsizei localPlantListCount_=0;
     std::size_t caveCount_=0;
@@ -177,6 +181,18 @@ private:
     double maximumPlantHeight_=0;
     double plantHeightSum_=0,lastFloraDay_=-1e30,lastFloraCalendar_=-1e30;
     bool lastYoung_=false;
+    std::vector<TreeCard> treeCards_;
+    std::shared_ptr<const DistantTreeCatalogue> treeCatalogue_;
+    std::vector<std::pair<double,std::size_t>> visibleTrees_;
+    struct TreeVertex {float u,v;std::array<unsigned char,4> color;float x,y,z;};
+    std::vector<TreeVertex> treeVertices_;
+    Vec3 treeEye_{},treeForward_{},treeUp_{},treeLight_{};
+    int treeViewWidth_=0,treeViewHeight_=0;
+    GLuint treeAtlas_=0;
+    std::size_t distantTreesDrawn_=0;
+    void drawDistantTrees(const Explorer& explorer,const ViewState& view,Vec3 eye,bool wireframe);
+    DistantClouds distantClouds_;
+    std::size_t distantCloudCount_=0,horizonTriangles_=0;
     GLuint cloudTexture_=0,snowTexture_=0;
     std::size_t cloudCount_=0;
     std::vector<SurfaceWaterVertex> waterVertices_;
@@ -200,6 +216,8 @@ private:
     bool dirty_=true, globeDirty_=true;
     std::future<SceneMesh> terrainJob_;
     std::optional<MeshUpload> meshUpload_;
+    std::vector<TerrainBatch> terrainBatches_;
+    std::vector<GLuint> visibleTerrain_;
     GLuint terrainChunks_=0;
     GLsizei terrainChunksCount_=0;
     std::uint64_t terrainEpoch_=0,terrainJobEpoch_=0;

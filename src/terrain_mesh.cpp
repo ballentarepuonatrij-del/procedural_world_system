@@ -1,4 +1,5 @@
 #include "planet/terrain_mesh.hpp"
+#include "terrain_horizon.hpp"
 #include "planet/rivers.hpp"
 #include <stdexcept>
 
@@ -104,11 +105,11 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
     result.species=static_cast<std::size_t>(std::count(species.begin(),species.end(),true));return result;
 }
 namespace {
-std::vector<double> terrainAxis(double center,double step) {
+std::vector<double> terrainAxis(double center,double step,double half) {
     std::vector<double> points;
     // Nested powers-of-two lattices in a fixed cube-face chart. The sample
     // positions stay on the planet as the camera moves; only LOD membership changes.
-    for(double spacing=step,extent=step*8;extent<=262144;spacing*=2,extent*=2) {
+    for(double spacing=step,extent=step*8;extent<=2*half;spacing*=2,extent*=2) {
         const auto first=static_cast<std::int64_t>(std::ceil((center-extent)/spacing));
         const auto last=static_cast<std::int64_t>(std::floor((center+extent)/spacing));
         for(auto i=first;i<=last;++i) {
@@ -116,6 +117,10 @@ std::vector<double> terrainAxis(double center,double step) {
             if(spacing==step || std::abs(position-center)>extent/2) points.push_back(position);
         }
     }
+    const double outerStep=std::max(step,half/(step<=16 ? 16. : 8.));
+    const double lo=std::floor((center-half)/outerStep)*outerStep,hi=std::ceil((center+half)/outerStep)*outerStep;
+    std::erase_if(points,[&](double v){return v<lo || v>hi;});
+    for(double v=lo;v<=hi;v+=outerStep) points.push_back(v);
     std::sort(points.begin(),points.end());
     points.erase(std::unique(points.begin(),points.end()),points.end());
     return points;
@@ -129,7 +134,8 @@ double terrainSpacing(const World& world,Vec3 observer,double altitude,double mi
     const int level=clamp(static_cast<int>(std::floor(std::log2(std::max(1.0,aboveGround/64)))),0,12);
     return std::max(minimumStep,std::ldexp(2.0,level));
 }
-TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 observer,double altitude,double seconds,double minimumStep,const Flora* flora) {
+TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 observer,double altitude,double seconds,double minimumStep,const Flora* flora,
+                            std::shared_ptr<const DistantTreeCatalogue> catalogue) {
     if(!std::isfinite(seconds)) throw std::invalid_argument("Invalid terrain mesh clock");
     TerrainMesh mesh;
 
@@ -147,8 +153,12 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
     const Vec3 right=normalized(cross(reference,face)), down=cross(right,face);
     const auto cave=world.caveSite(mesh.anchor);
     const double projection=radius/dot(mesh.anchor,face);
-    auto xs=terrainAxis(dot(mesh.anchor,right)*projection,mesh.spacing);
-    auto ys=terrainAxis(dot(mesh.anchor,down)*projection,mesh.spacing);
+    const double chartX=dot(mesh.anchor,right)*projection,chartY=dot(mesh.anchor,down)*projection;
+    // The local chart must contain every 420 m tree root even at a cube corner.
+    const double nearFacing=dot(mesh.anchor,face)-440/radius;
+    const double localExtent=std::exp2(std::ceil(std::log2(440/(nearFacing*nearFacing))));
+    const double half=std::max(cave ? 4096. : localExtent,mesh.spacing*8);
+    auto xs=terrainAxis(chartX,mesh.spacing,half),ys=terrainAxis(chartY,mesh.spacing,half);
     if(water.enabled() && mesh.spacing<=8 && altitude-water.ground(world,mesh.anchor)<1200) {
         double minX=1e30,maxX=-1e30,minY=1e30,maxY=-1e30;
         for(int z:{0,Hydrology::resolution-1}) for(int x:{0,Hydrology::resolution-1}) {
@@ -157,6 +167,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
             minX=std::min(minX,cx); maxX=std::max(maxX,cx); minY=std::min(minY,cy); maxY=std::max(maxY,cy);
         }
         const auto refine=[](std::vector<double>& axis,double low,double high) {
+            low=std::max(low,axis.front());high=std::min(high,axis.back());
             for(double v=std::ceil(low/4)*4;v<=high;v+=4) axis.push_back(v);
             std::sort(axis.begin(),axis.end()); axis.erase(std::unique(axis.begin(),axis.end()),axis.end());
         };
@@ -189,6 +200,8 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
             refine(xs,dot(mesh.anchor,right)*projection);refine(ys,dot(mesh.anchor,down)*projection);
         }
     }
+    const double maturity=world.modules().enabled(Module::SurfaceDetail) && world.modules().enabled(Module::Biomes) ?
+        (flora && flora->young() ? smoothstep(30,1500,flora->days()) : 1.) : 0.;
     const int columns=static_cast<int>(xs.size()),rows=static_cast<int>(ys.size());
     const double aboveGround=std::max(0.0,altitude-world.surface(mesh.anchor));
     struct Vertex { Vec3 position; Color color; double u,v; float gridAlpha; Vec3 normal{}; bool ocean{}; Vec3 unit{}; double height{}; CaveColumn cavity{}; Sample sample{}; GroundSample ground{}; double snow=0; SurfaceMaterial material{}; bool sheltered=false; };
@@ -226,7 +239,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
         const Vec3 worldNormal=mesh.east*v.normal.x+mesh.anchor*v.normal.y+mesh.north*v.normal.z;
         const auto material=surfaceMaterial(v.sample,v.unit*(radius+v.height-v.snow),dot(worldNormal,v.unit),
             v.snow,v.ground,world.config().seed,world.modules().enabled(Module::Biomes),v.sheltered,&world);
-        v.color=material.albedo;v.material=material.surface;
+        v.color=distantForestColor(material.albedo,v.sample,std::hypot(v.position.x,v.position.z),v.snow,maturity);v.material=material.surface;
         // Grazing lines cover subpixel cells near the horizon. Fade them instead
         // of accumulating a bright, flickering band of overlapping edges.
         const double incidence=dot(v.normal,normalized(Vec3{0,mesh.eyeHeight,0}-v.position));
@@ -342,6 +355,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
         if(x+1<columns && y+1<rows) edge(x,y,x+1,y+1,true);
     }
 
+    std::vector<TreeProxySite> proxies;
     mesh.plants.clear();
     if(aboveGround<1800 && minimumStep<=8) {
         const auto objects=surfaceSites(world,mesh.anchor,420,aboveGround<100);
@@ -378,7 +392,8 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
             if(object.kind==DetailKind::Rock) {
                 const auto column=world.geology(object.up);site.rockColor=column.rockAt(column.surface).color;
             }
-            mesh.plants.push_back(site);
+            if(object.kind==DetailKind::Tree && distance>=treeModelRange(object.id)) proxies.push_back({object,1,1});
+            else mesh.plants.push_back(site);
         }
     }
     if(aboveGround<80 && minimumStep<=8) {
@@ -411,6 +426,25 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
         });
     }
     if(!mesh.canopy.empty()) for(auto& v:mesh.terrain) v.skyView=mesh.canopy.skyView(v.position.x,v.position.z);
+    HorizonEdges boundary;
+    const auto add=[&](unsigned side,int x,int y,double coordinate) {
+        const auto& v=at(x,y);boundary[side].push_back({coordinate,static_cast<std::size_t>(y*columns+x),
+            {v.position,v.normal,v.color,v.u,v.v,v.material}});
+    };
+    for(int x=0;x<columns;++x) add(0,x,0,xs[static_cast<std::size_t>(x)]);
+    for(int y=0;y<rows;++y) add(1,columns-1,y,ys[static_cast<std::size_t>(y)]);
+    for(int x=columns-1;x>=0;--x) add(2,x,rows-1,xs[static_cast<std::size_t>(x)]);
+    for(int y=rows-1;y>=0;--y) add(3,0,y,ys[static_cast<std::size_t>(y)]);
+    extendTerrainHorizon(world,water,mesh,seconds,face,right,down,chartX,chartY,half,maturity,boundary);
+    if(aboveGround<10000 && world.modules().enabled(Module::SurfaceDetail) && world.modules().enabled(Module::Biomes)) {
+        if(!catalogue || !catalogue->covers(world,observer)) catalogue=std::make_shared<DistantTreeCatalogue>(world,observer);
+        mesh.treeCatalogue=std::move(catalogue);
+        auto distant=mesh.treeCatalogue->visible(observer,aboveGround<1800 && minimumStep<=8);
+        proxies.insert(proxies.end(),distant.begin(),distant.end());
+        mesh.canopySites=mesh.canopySites || !proxies.empty();
+        seatDistantTrees(mesh,world,proxies,flora,aboveGround);
+    }
+    partitionTerrain(mesh);
     mesh.youngFlora=flora && flora->young();
     mesh.canopyAge=flora ? flora->days() : 0;
     mesh.seconds=seconds;mesh.snowRevision=water.snow.revision();return mesh;

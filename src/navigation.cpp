@@ -11,7 +11,7 @@ void Explorer::teleport(const World& world, Vec3 position,const Hydrology* water
     verticalSpeed_ = 0; grounded_ = true; jumpHeld_ = false;
     underground_=false; cave_=world.caveSite(up_);
     const auto liquid=liquidAt(world,water,nullptr,up_);
-    swimming_=liquid.present && liquid.depth>eyeHeight; underwater_=false; swimVelocity_={};
+    swimming_=liquid.present && liquid.depth>eyeHeight; underwater_=false; swimVelocity_={};swimDrive_={};
     if(swimming_) { altitude_=liquid.level+0.22; grounded_=false; }
     if(liquid.ice.supports) {altitude_=liquid.surfaceLevel+eyeHeight;swimming_=false;grounded_=true;}
     obstacleAnchor_={};
@@ -66,6 +66,7 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
     const double speed = flying ? std::min(flightSpeed*(input.sprint ? 8 : 1),cave_ ? 30.0 : 160000.0) :
         (swimming_ ? (input.sprint ? 2.6 : 1.6) : (input.sprint ? 8.0 : 2.5)/std::max(1.0,1+2*(onIce ? 0 : liquid.depth)+2.5*snowDepth));
     Vec3 velocity=tangent*speed;
+    swimDrive_=swimming_ ? velocity+up_*(vertical*speed) : Vec3{};
     if(swimming_) {
         if(liquid.ocean && motion) liquid.current=motion->current(up_,std::max(0.0,liquid.level-altitude_))*(1-.85*liquid.ice.cover);
         const auto target=velocity+liquid.current;

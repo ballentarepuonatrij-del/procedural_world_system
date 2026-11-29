@@ -3,7 +3,7 @@ Vec3 bodyWorld(const ExplorerPose& pose,Vec3 p) {
     return pose.origin+cross(pose.forward,pose.up)*p.x+pose.up*p.y-pose.forward*p.z;
 }
 double soleClearance(const ExplorerPose& pose,const BootPose& boot,const BodySurface& surface) {
-    const auto gap=[&](Vec3 p) {const auto world=bodyWorld(pose,p);return dot(world-surface(world),pose.up);};
+    const auto gap=[&](Vec3 p) {const auto world=bodyWorld(pose,p);return dot(world-surface(world).support,pose.up);};
     double lowest=gap(boot.sole);
     for(const auto& xy:bootOutline)
         lowest=std::min(lowest,gap(boot.sole+boot.right*xy[0]+boot.forward*xy[1]));
@@ -17,7 +17,7 @@ void registerExplorerBodyTests() {
             for(const Vec3 drive : {forward,-forward,Vec3{1,0,0}}) {
                 ExplorerGait gait;unsigned planted[2]{},swung[2]{};
                 for(int frame=0;frame<=180;++frame) {
-                    const auto eye=floor(drive*(frame/60.*2.5))+up*Explorer::eyeHeight;
+                    const auto eye=floor(drive*(frame/60.*2.5)).support+up*Explorer::eyeHeight;
                     const auto pose=gait.update({eye,up,forward},1./60,floor);
                     for(int i=0;i<2;++i) {
                         const auto& foot=pose.boots[i];const double gap=soleClearance(pose,foot,floor);
@@ -113,7 +113,7 @@ void registerExplorerBodyTests() {
         require(!mesh.height({32,0,2}) && !mesh.height({100,0,1}),"Uncovered location requests analytic fallback");
         const BodySurface ground=[&](Vec3 p) {p.y=mesh.height(p).value();return p;};ExplorerGait gait;
         for(int k=0;k<100;++k) {
-            const auto g=ground({-.5+k*.01,0,-.05});
+            const auto g=ground({-.5+k*.01,0,-.05}).support;
             const auto pose=gait.update({g+Vec3{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}},1./60,ground);
             for(const auto& boot:pose.boots) {
                 const auto gap=soleClearance(pose,boot,ground);
@@ -131,8 +131,8 @@ void registerExplorerBodyTests() {
         const auto floor=[&](Vec3 point) {
             const auto origin=mesh.anchor*radius,delta=point-origin;
             const Vec3 q{dot(delta,mesh.east),dot(delta,mesh.anchor),dot(delta,mesh.north)};
-            const auto y=mesh.footing.height(q);require(y.has_value(),"A visible valley triangle supports the boot");
-            return origin+mesh.east*q.x+mesh.anchor*(*y)+mesh.north*q.z;
+            const auto hit=mesh.footing.sample(q);require(hit.has_value(),"A visible valley triangle supports the boot");
+            return BodyContact{origin+mesh.east*q.x+mesh.anchor*hit->support()+mesh.north*q.z,hit->snowSink};
         };
         const auto poseAt=[&](ExplorerGait& gait,double dt) {
             return gait.update({walker.up()*(radius+walker.altitude()),walker.up(),walker.horizontalForward(),walker.grounded()},dt,floor);
@@ -143,7 +143,11 @@ void registerExplorerBodyTests() {
             const auto pose=poseAt(gait,1./60);
             for(const auto& b:pose.boots) {
                 const double gap=soleClearance(pose,b,floor);
-                if(b.planted) {near(gap,0,2e-6,"Boot rests on the displayed snow surface");++contacts;}
+                if(b.planted) {
+                    near(gap,0,2e-6,"Boot rests on the load-bearing snow layer");
+                    require(floor(bodyWorld(pose,b.sole)).snowSink>.10,"Boot sinks below the snowy valley mesh");
+                    ++contacts;
+                }
                 else if(gap>.04) ++swings;
             }
             if(frame==50) {
@@ -156,6 +160,131 @@ void registerExplorerBodyTests() {
             }
         }
         require(contacts>70 && swings>15,"Navigation produces alternating grounded steps in the actual valley");
+    });
+    test("explorer_body","Boots sink through shallow snow, bear weight in deeper snow and clear it on a step",[] {
+        const Vec3 up{0,1,0},forward{0,0,-1};
+        for(const double depth:{0.,.035,.13,.38}) {
+            FootingSurface mesh;
+            const Vec3 depths{depth,depth,depth};
+            mesh.add({-8,depth,-8},{8,depth,-8},{8,depth,8},depths);
+            mesh.add({-8,depth,-8},{8,depth,8},{-8,depth,8},depths);
+            const double sink=std::min(depth,.18);
+            const BodySurface floor=[&](Vec3 p) {
+                const auto hit=mesh.sample(p).value();
+                near(hit.top,depth,1e-9,"Rendered snow top is preserved");
+                near(hit.snowSink,sink,1e-9,"Compression is limited by snow and ground");
+                p.y=hit.support();return BodyContact{p,hit.snowSink};
+            };
+            ExplorerGait gait;double lifted[2]{};int contacts=0;
+            for(int k=0;k<150;++k) {
+                const auto eye=up*(Explorer::eyeHeight+depth-sink)+forward*(k/60.*1.3);
+                const auto pose=gait.update({eye,up,forward},1./60,floor);
+                for(int j=0;j<2;++j) {
+                    const auto& boot=pose.boots[j];const double gap=soleClearance(pose,boot,floor);
+                    if(boot.planted) {near(gap,0,1e-8,"Weighted sole reaches the compressed layer");++contacts;}
+                    else lifted[j]=std::max(lifted[j],gap-sink);
+                    require(gap>=-1e-8,"A boot never sinks below the firm layer");
+                }
+            }
+            require(contacts>100 && lifted[0]>.055 && lifted[1]>.055,"Each boot clears the snow in swing");
+        }
+        FootingSurface patch;
+        patch.add({0,0,0},{4,.28,0},{0,0,4},{0,.28,0});
+        patch.add({0,-3,0},{4,-3,0},{0,-3,4}); // underground floor
+        near(patch.sample({2,0,1})->snowSink,.14,1e-9,"Patchy snow interpolates within the triangle");
+        near(patch.sample({2,-3,1})->snowSink,0,1e-9,"The cave floor does not inherit the snow above");
+    });
+    test("explorer_body","Sculling and alternating kicks continue under an idle drifting swimmer",[] {
+        const Vec3 up{0,1,0},look{0,0,-1};BodyFrame f{{0,1.75,0},up,look,false,true};
+        const BodySurface noFloor=[](Vec3)->BodyContact{throw std::runtime_error("Swimming queried ground");};
+        ExplorerGait gait;auto last=gait.update(f,0,noFloor);
+        double hands[2]{},feet[2]{},minSweep=1,maxSweep=-1;int kickSigns=0;double before=0;
+        for(int k=0;k<150;++k) {
+            f.eye+=Vec3{.022,0,0};const auto p=gait.update(f,1./60,noFloor);
+            near(p.crawl,0,0,"Passive current keeps a vertical tread");
+            require(p.torsoUp.y>.97,"The torso stays upright when treading");
+            for(int j=0;j<2;++j) {
+                const auto& b=p.boots[j];require(!b.planted && b.sole.y<p.pelvis.y-.48,"Kicks stay beneath the body");
+                require(p.wrist[j].y<1.38,"Sculling hands stay below the surface at the resting eye height");
+                hands[j]+=length(p.wrist[j]-last.wrist[j]);feet[j]+=length(b.sole-last.boots[j].sole);
+                const double spread=(j ? 1. : -1.)*(p.wrist[j].x-p.shoulder[j].x);
+                minSweep=std::min(minSweep,spread);maxSweep=std::max(maxSweep,spread);
+            }
+            const double diff=p.boots[0].sole.z-p.boots[1].sole.z;
+            if(diff*before<0) ++kickSigns;
+            before=diff;last=p;
+        }
+        require(hands[0]>.8 && hands[1]>.8 && feet[0]>.65 && feet[1]>.65 && maxSweep-minSweep>.23 && kickSigns>=2,"Both hands scull and both legs circle");
+    });
+    test("explorer_body","Crawl alternates extended arms, recovery above the shoulder and flutter kicks",[] {
+        const Vec3 up{0,1,0},look{0,0,-1};
+        const BodySurface noFloor=[](Vec3)->BodyContact{throw std::runtime_error("Swimming queried ground");};
+        BodyFrame f{{0,1.75,0},up,look,false,true};ExplorerGait gait;
+        auto last=gait.update(f,0,noFloor);f.swimDrive=look*1.6;
+        int leads[2]{},recovery[2]{},kicks=0;double before=0;
+        for(int k=0;k<300;++k) {
+            f.eye+=look*(1.6/60.);const auto p=gait.update(f,1./60,noFloor);
+            require(std::abs(p.crawl-last.crawl)<.07,"Stroke blends in without a mode snap");
+            for(int j=0;j<2;++j) {
+                near(length(p.knee[j]-p.hip[j]),.46,1e-7,"Swimming thigh length");
+                near(length(p.ankle[j]-p.knee[j]),.445,1e-7,"Swimming shin length");
+                near(length(p.wrist[j]-p.elbow[j]),.272,1e-7,"Underwater forearm length");
+                near(length(p.elbow[j]-p.shoulder[j]),.305,1e-7,"Underwater upper arm length");
+                require(length(p.wrist[j]-last.wrist[j])<.13,"No wrist jumps between stroke segments");
+                if(k<100) continue;
+                require(p.torsoUp.z<-.95 && !p.boots[j].planted,"Crawl has a prone body and free feet");
+                if(p.wrist[j].z<p.shoulder[j].z-.35 && p.wrist[1-j].z>p.shoulder[1-j].z+.16) ++leads[j];
+                if(p.elbow[j].y>p.shoulder[j].y+.12 && p.shoulder[j].y>p.shoulder[1-j].y+.07) ++recovery[j];
+            }
+            const double diff=p.ankle[0].y-p.ankle[1].y;
+            if(k>100 && diff*before<0) ++kicks;
+            before=diff;last=p;
+        }
+        require(leads[0]>5 && leads[1]>5 && recovery[0]>5 && recovery[1]>5 && kicks>8,"Each recovery raises its shoulder and elbow opposite the pulling arm, while the legs flutter");
+        f.swimDrive={};for(int k=0;k<130;++k) last=gait.update(f,1./60,noFloor);
+        require(last.crawl<.002 && last.torsoUp.y>.97,"Gliding returns smoothly to treading");
+    });
+    test("explorer_body","River drift and player propulsion are distinct in live navigation",[] {
+        World world;const auto site=world.waterNetwork()->find(RiverKind::Major,world.findLand());
+        Simulation sim(world,site.center,0,0);Explorer explorer(world);
+        explorer.teleport(world,site.center,&sim.water);
+        const auto start=explorer.up();
+        for(int k=0;k<35;++k) explorer.update(world,{},.1,&sim.water,&sim.motion);
+        require(explorer.swimming() && length(explorer.up()-start)*world.config().radius>.05,"River carries the swimmer");
+        near(length(explorer.swimDrive()),0,0,"Drift alone applies no stroke");
+        explorer.update(world,{1,0,0,false,false},.1,&sim.water,&sim.motion);
+        require(dot(explorer.swimDrive(),explorer.horizontalForward())>1.5,"Forward input drives a crawl");
+        explorer.update(world,{0,0,-1,false,false},.1,&sim.water,&sim.motion);
+        require(dot(explorer.swimDrive(),explorer.up())< -1.5,"Dive input drives a downward stroke");
+        explorer.update(world,{},.1,&sim.water,&sim.motion);
+        near(length(explorer.swimDrive()),0,0,"Coasting clears intentional propulsion");
+    });
+    test("explorer_body","Turning, diving, frame rate and water exits preserve a coherent swimmer",[] {
+        const Vec3 up{0,1,0},look{0,0,-1};
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        BodyFrame f{{0,1.75,0},up,look,false,true};
+        const auto atRate=[&](int hz) {
+            ExplorerGait gait;gait.update(f,0,floor);BodyFrame drive=f;
+            drive.swimDrive=normalized(Vec3{1,-.65,0})*2.6;ExplorerPose p;
+            for(int k=0;k<hz*2;++k) p=gait.update(drive,1./hz,floor);
+            require(dot(p.forward,Vec3{1,0,0})>.99 && p.torsoUp.y<-.25,"Stroke follows sideways travel and dive pitch");
+            std::vector<BodyFace> mesh;makeExplorerMesh(p,mesh);
+            for(const auto& face:mesh) for(const auto& v:face.vertices) {
+                near(length(v.normal),1,1e-7,"Finite posed normal");require(length(v.point)<3.3,"Attached garment stays near the body");
+            }
+            drive.swimming=false;drive.grounded=true;
+            const auto landed=gait.update(drive,1./hz,floor);
+            for(const auto& b:landed.boots) {require(b.planted,"Shore replant");near(soleClearance(landed,b,floor),0,1e-8,"Exact ground contact on exit");}
+            drive.flying=true;require(!gait.update(drive,1./hz,floor).visible,"Flight hides swimming geometry");
+            drive.flying=false;drive.swimming=true;drive.grounded=false;drive.swimDrive={};
+            near(gait.update(drive,0,floor).crawl,0,0,"A new water entry forgets the old stroke");
+            return p;
+        };
+        const auto a=atRate(30),b=atRate(120);
+        for(int j=0;j<2;++j) {
+            near(length(a.wrist[j]-b.wrist[j]),0,1e-6,"Wrist paths agree at both frame rates");
+            near(length(a.ankle[j]-b.ankle[j]),0,1e-6,"Kick paths agree at both frame rates");
+        }
     });
     test("explorer_body","Flight clears body and shadow mesh and landing plants fresh boots",[] {
         int samples=0;const BodySurface floor=[&](Vec3 p){++samples;p.y=0;return p;};

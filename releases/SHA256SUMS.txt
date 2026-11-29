@@ -67,3 +67,5 @@ bbae685f4a7f9cea4113e88d5533b6aeced659ebaefeaefa81f665cceedf7433  PlanetLab-0.32
 6ee015936a53555ce52efc0abc4d91ff7ffb63faaac606a9f34129b14231a383  PlanetLab-0.32.0-win64.zip
 a4cf4b1753bd3f90f599b52b9d84231210d1fa1f663a789ad16dd119224b9c41  PlanetLab-0.33.0-source.zip
 e01b0d932d2030f5ae9c56f5cf01b601fff8f2fbbe8dba3af6d6723c34d48121  PlanetLab-0.33.0-win64.zip
+1ad47bbf2b7aeace6c37fa8a641f6145b274353574dac3a83366707b78445514  PlanetLab-0.34.0-source.zip
+a56fa48e5397e48c339ad0bea71c66ee379628bfb988b5f8bf55fef06dcdc0d8  PlanetLab-0.34.0-win64.zip

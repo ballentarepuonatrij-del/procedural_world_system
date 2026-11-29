@@ -1,4 +1,5 @@
 #include "planet/win32_explorer.hpp"
+#include "planet/water_view.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 
@@ -7,6 +8,7 @@ namespace {
 bool sameGeometry(const ExplorerPose& a,const ExplorerPose& b) {
     if(!a.visible || !b.visible) return false;
     const auto coincides=[](Vec3 x,Vec3 y){const auto d=x-y;return dot(d,d)<1e-12;};
+    if(!coincides(a.torsoRight,b.torsoRight) || !coincides(a.torsoUp,b.torsoUp)) return false;
     for(int i=0;i<2;++i) {
         const auto& f=a.boots[i];const auto& g=b.boots[i];
         if(!coincides(a.knee[i],b.knee[i]) || !coincides(a.hip[i],b.hip[i]) || !coincides(a.shoulder[i],b.shoulder[i]) ||
@@ -52,15 +54,53 @@ void ExplorerPainter::prepare(const BodyFrame& frame,double seconds,const BodySu
         shadowLight_=light;
     }
 }
-void ExplorerPainter::draw() const {
+void ExplorerPainter::draw() const {drawWithColors(nullptr);}
+void ExplorerPainter::drawWithColors(const std::array<float,4>* colors) const {
     if(vertices_.empty()) return;
     glPushAttrib(GL_ENABLE_BIT|GL_LIGHTING_BIT|GL_POLYGON_BIT|GL_CURRENT_BIT);
     glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);glPushMatrix();glMultMatrixd(matrix_.data());
     glDisable(GL_TEXTURE_2D);glDisable(GL_POLYGON_OFFSET_FILL);glEnable(GL_CULL_FACE);glCullFace(GL_BACK);
     glEnable(GL_COLOR_MATERIAL);glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);
     glInterleavedArrays(GL_C4F_N3F_V3F,sizeof(Vertex),vertices_.data());
+    if(colors) glColorPointer(4,GL_FLOAT,0,colors);
     glDrawArrays(GL_TRIANGLES,0,static_cast<GLsizei>(vertices_.size()));
     glPopMatrix();glPopClientAttrib();glPopAttrib();
+}
+// The water pass uses the bottom as the optical endpoint. At pixels whose
+// visible solid is a limb, shorten that path to the limb and retain the
+// surface contribution. Equal depth also preserves shoreline and object occlusion.
+void ExplorerPainter::drawThroughWater(Vec3 eye,double level,double depth,double sediment,bool shadows) {
+    if(vertices_.empty()) return;
+    const auto relative=eye-pose_.origin;
+    const Vec3 localEye{dot(relative,cross(pose_.forward,pose_.up)),dot(relative,pose_.up),-dot(relative,pose_.forward)};
+    if(localEye.y<=level) return;
+    transmitted_.resize(vertices_.size());
+    const double turbidity=1+std::min(6.,std::max(0.,sediment)*.09);
+    for(std::size_t i=0;i<vertices_.size();++i) {
+        const auto& v=vertices_[i];const auto ray=localEye-Vec3{v.x,v.y,v.z};
+        const double cover=level-v.y;double restore=0;
+        if(cover>0) {
+            const double cosine=clamp(ray.y/std::max(.001,length(ray)),.01,1.);
+            const double fresnel=.02+.98*std::pow(1-cosine,5);
+            const double bed=std::min(.98,openWaterOpacity(depth,fresnel));
+            const double arm=std::min(.98,openWaterOpacity(turbidity*cover/cosine,fresnel));
+            restore=std::max(0.,1-arm/bed)*smoothstep(0,.035,cover);
+        }
+        transmitted_[i]={v.r,v.g,v.b,static_cast<float>(restore)};
+    }
+    glPushAttrib(GL_ENABLE_BIT|GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
+    glDepthFunc(GL_EQUAL);glDepthMask(GL_FALSE);glEnable(GL_LIGHTING);
+    glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    if(shadows) {
+        glEnable(GL_STENCIL_TEST);glStencilMask(0);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
+        glStencilFunc(GL_EQUAL,0,255);
+    }
+    drawWithColors(transmitted_.data());
+    if(shadows) {
+        glStencilFunc(GL_NOTEQUAL,0,255);glDisable(GL_LIGHT0);
+        drawWithColors(transmitted_.data());
+    }
+    glPopAttrib();
 }
 void ExplorerPainter::cast() const {
     if(shadowVertices_.empty()) return;

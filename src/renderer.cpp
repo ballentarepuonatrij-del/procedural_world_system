@@ -23,11 +23,12 @@ namespace {
 // Looking down brings the eyes forward of the shoulders. Keep the foot
 // anchors on the navigation capsule as the head leans within its radius.
 Vec3 surfaceEye(const Explorer& explorer,double radius) {
-    const double lean=explorer.flying ? 0 : .225*smoothstep(radians(25),radians(82),-explorer.pitch());
+    const double reach=explorer.swimming() ? .065 : .225;
+    const double lean=explorer.flying ? 0 : reach*smoothstep(radians(25),radians(82),-explorer.pitch());
     return explorer.up()*(radius+explorer.altitude())+explorer.horizontalForward()*lean;
 }
 double surfaceNearPlane(const Explorer& explorer,bool submerged) {
-    if(submerged || explorer.underground()) return .08;
+    if(submerged || explorer.swimming() || explorer.underground()) return .08;
     if(explorer.flying) return .25;
     return mix(.25,.075,smoothstep(radians(34),radians(69),-explorer.pitch()));
 }
@@ -919,24 +920,30 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         const auto floorAt=[&](Vec3 point) {
             const auto up=normalized(point);
             const auto p=local(point-origin);
-            double y=0;
-            if(const auto ground=footing_.height(p)) y=*ground;
+            double y=0,sink=0;
+            if(const auto ground=footing_.sample(p)) {
+                y=ground->support();sink=ground->snowSink;
+            }
             else {
+                const auto localSnow=water.snow.sample(up);
+                sink=Snow::bootPenetration(localSnow.depth)*localSnow.weight;
                 double h=water.ground(world,up)+water.snow.walkingDepth(up);
                 if(const auto cave=world.caveSite(up)) {
                     const auto column=cave->column(up);
-                    if(column.valid() && (explorer.underground() || column.ceiling>=h)) h=column.floor;
+                    if(column.valid() && (explorer.underground() || column.ceiling>=h)) {h=column.floor;sink=0;}
                 }
                 y=dot(up*(radius+h)-origin,anchor_);
             }
             if(liquid.ice.cover>0 && !explorer.underground()) {
                 const auto wet=liquidAt(world,&water,&simulation.motion,up);
-                if(wet.ice.supports && explorer.altitude()-Explorer::eyeHeight>=wet.surfaceLevel-.08)
-                    y=std::max(y,dot(up*(radius+wet.surfaceLevel)-origin,anchor_));
+                const double iceY=dot(up*(radius+wet.surfaceLevel)-origin,anchor_);
+                if(wet.ice.supports && explorer.altitude()-Explorer::eyeHeight>=wet.surfaceLevel-.08 && iceY>=y) {
+                    y=iceY;sink=0;
+                }
             }
-            return origin+east_*p.x+anchor_*y+north_*p.z;
+            return BodyContact{origin+east_*p.x+anchor_*y+north_*p.z,sink};
         };
-        explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),explorer.flying},
+        explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),explorer.flying,explorer.swimDrive(),liquid.depth},
             view.frameSeconds,floorAt,origin,east_,north_,anchor_,keyLight_.direction,castShadows && !explorer.underground());
         if(!explorer.underground() || !caveCount_) explorerPainter_.draw();
         prepareFauna(world,explorer,simulation.fauna,castShadows,keyLight_.direction);
@@ -989,6 +996,9 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         if(phenomena_.visibility<100000 && !wireframe) glEnable(GL_FOG);
         drawWater(world,explorer,simulation,view,daylight);
         drawRivers(world,explorer,simulation,view,daylight);
+        if(explorer.swimming() && !submerged && !explorer.underground() && liquid.ice.cover<.001 && !wireframe)
+            explorerPainter_.drawThroughWater(surfaceEye(explorer,radius),Explorer::eyeHeight+liquid.surfaceLevel-explorer.altitude(),
+                                              liquid.depth,liquid.sediment,shadowsUsed_);
         if(!submerged) {drawWeather(world,explorer,simulation,view,daylight);drawSnow(world,explorer,simulation,daylight);drawDust(world,explorer);}
     }
     tone_.apply(view.width,view.height,view.gamma,view.brightness);
@@ -1048,7 +1058,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
             static_cast<float>(mix(mix(clear.r,silt.r,mud)*light,sky.r,fresnel)+shine*keyLight_.color.r*.75),
             static_cast<float>(mix(mix(clear.g,silt.g,mud)*light,sky.g,fresnel)+shine*keyLight_.color.g*.75),
             static_cast<float>(mix(mix(clear.b,silt.b,mud)*light,sky.b,fresnel)+shine*keyLight_.color.b*.75)};
-        double alpha=(0.20+0.75*(1-std::exp(-std::max(0.0,depth)*0.2))+0.45*fresnel)*smoothstep(0,0.035,depth);
+        double alpha=openWaterOpacity(depth,fresnel)*smoothstep(0,0.035,depth);
         if(!wire && ice.cover>0) {
             const double opaque=1-ice.transmission;
             color={static_cast<float>(mix(color.r,mix(.16,.70,opaque)*light+shine*.28*keyLight_.color.r,ice.cover)),static_cast<float>(mix(color.g,mix(.35,.82,opaque)*light+shine*.28*keyLight_.color.g,ice.cover)),static_cast<float>(mix(color.b,mix(.43,.88,opaque)*light+shine*.28*keyLight_.color.b,ice.cover))};

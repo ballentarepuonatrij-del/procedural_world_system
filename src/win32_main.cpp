@@ -478,6 +478,7 @@ public:
                 << "\nmaterial_backend=" << renderer_->materialBackend()
                 << "\nsurface_style=" << surfaceStyleName(view_.surfaceStyle)
                 << "\nbody_triangles=" << renderer_->explorerPainter().triangles() << "\nbody_shadow_triangles=" << renderer_->explorerPainter().shadowTriangles()
+                << "\nbody_crawl=" << renderer_->explorerPainter().pose().crawl
                 << "\nbody_left_planted=" << renderer_->explorerPainter().pose().boots[0].planted << "\nbody_right_planted=" << renderer_->explorerPainter().pose().boots[1].planted
                 << "\ndetail_objects=" << renderer_->detailCount()
                 << "\ndistant_trees=" << renderer_->distantTreeCount() << "\nhorizon_triangles=" << renderer_->horizonTriangles() << "\ndistant_clouds=" << renderer_->distantCloudCount()

@@ -1,8 +1,18 @@
-# Скачать PlanetLab 0.33.0
+# Скачать PlanetLab 0.34.0
 
-- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.33.0-win64.zip)
-- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.33.0-source.zip)
+- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.34.0-win64.zip)
+- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.34.0-source.zip)
 - [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. Зайдите в глубокую воду, посмотрите вниз и отпустите клавиши. Руки будут плавно разводить воду, а ноги поочерёдно двигаться под корпусом. Удерживайте **W** для кроля и **Shift + W** для ускорения.
+
+![Работа рук и ног на месте и при плавании кролем](PlanetLab-0.34.0-swimming.gif)
+
+На заснеженном склоне ботинки погружаются в покров при опоре. Когда нагрузка переносится на другую ногу, носок снова появляется над снегом.
+
+![Ботинки на одном и том же заснеженном склоне в 0.33.0 и 0.34.0](PlanetLab-0.34.0-snow.png)
+
+## Тело исследователя и ходьба 0.33.0
 
 Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. Опустите взгляд и пройдите несколько шагов по ровной земле или склону. Опорный ботинок остаётся на месте, свободная нога переступает, руки слегка раскачиваются. При переключении в полёт клавишей **F** исследователь и его тень исчезают.
 
@@ -50,7 +60,7 @@
 
 [Проверки сборки](../docs/VALIDATION.md) · [Замеры производительности](../docs/PERFORMANCE.md) · [Модель деревьев](../docs/SCIENCE.md)
 
-Предыдущие версии доступны в архиве. [Windows 0.32.0](PlanetLab-0.32.0-win64.zip) · [Исходники 0.32.0](PlanetLab-0.32.0-source.zip) · [Windows 0.31.0](PlanetLab-0.31.0-win64.zip) · [Исходники 0.31.0](PlanetLab-0.31.0-source.zip) · [Windows 0.30.0](PlanetLab-0.30.0-win64.zip) · [Исходники 0.30.0](PlanetLab-0.30.0-source.zip) · [Windows 0.29.0](PlanetLab-0.29.0-win64.zip) · [Исходники 0.29.0](PlanetLab-0.29.0-source.zip) · [Windows 0.28.0](PlanetLab-0.28.0-win64.zip) · [Исходники 0.28.0](PlanetLab-0.28.0-source.zip) · [Windows 0.27.0](PlanetLab-0.27.0-win64.zip) · [Исходники 0.27.0](PlanetLab-0.27.0-source.zip) · [Windows 0.26.0](PlanetLab-0.26.0-win64.zip) · [Исходники 0.26.0](PlanetLab-0.26.0-source.zip) · [Windows 0.25.0](PlanetLab-0.25.0-win64.zip) · [Исходники 0.25.0](PlanetLab-0.25.0-source.zip) · [Windows 0.24.0](PlanetLab-0.24.0-win64.zip) · [Исходники 0.24.0](PlanetLab-0.24.0-source.zip)
+Предыдущие версии доступны в архиве. [Windows 0.33.0](PlanetLab-0.33.0-win64.zip) · [Исходники 0.33.0](PlanetLab-0.33.0-source.zip) · [Windows 0.32.0](PlanetLab-0.32.0-win64.zip) · [Исходники 0.32.0](PlanetLab-0.32.0-source.zip) · [Windows 0.31.0](PlanetLab-0.31.0-win64.zip) · [Исходники 0.31.0](PlanetLab-0.31.0-source.zip) · [Windows 0.30.0](PlanetLab-0.30.0-win64.zip) · [Исходники 0.30.0](PlanetLab-0.30.0-source.zip) · [Windows 0.29.0](PlanetLab-0.29.0-win64.zip) · [Исходники 0.29.0](PlanetLab-0.29.0-source.zip) · [Windows 0.28.0](PlanetLab-0.28.0-win64.zip) · [Исходники 0.28.0](PlanetLab-0.28.0-source.zip) · [Windows 0.27.0](PlanetLab-0.27.0-win64.zip) · [Исходники 0.27.0](PlanetLab-0.27.0-source.zip) · [Windows 0.26.0](PlanetLab-0.26.0-win64.zip) · [Исходники 0.26.0](PlanetLab-0.26.0-source.zip) · [Windows 0.25.0](PlanetLab-0.25.0-win64.zip) · [Исходники 0.25.0](PlanetLab-0.25.0-source.zip) · [Windows 0.24.0](PlanetLab-0.24.0-win64.zip) · [Исходники 0.24.0](PlanetLab-0.24.0-source.zip)
 
 ## Листва 0.26.0
 

@@ -14,8 +14,8 @@ Vec3 turn(Vec3 from,Vec3 to,Vec3 up,double amount) {
 }
 BootPose fitBoot(Vec3 point,Vec3 heading,Vec3 up,double lift,double roll,const BodySurface& surface) {
     const auto lateral=normalized(cross(heading,up));
-    const double along=dot(surface(point+heading*.17)-surface(point-heading*.08),up)/.25;
-    const double across=dot(surface(point+lateral*.057)-surface(point-lateral*.057),up)/.114;
+    const double along=dot(surface(point+heading*.17).support-surface(point-heading*.08).support,up)/.25;
+    const double across=dot(surface(point+lateral*.057).support-surface(point-lateral*.057).support,up)/.114;
     auto n=normalized(up-heading*clamp(along,-2.,2.)-lateral*clamp(across,-2.,2.));
     const auto right=normalized(cross(heading,n)),flatForward=cross(n,right);
     const auto forward=rotate(flatForward,right,roll);
@@ -24,12 +24,15 @@ BootPose fitBoot(Vec3 point,Vec3 heading,Vec3 up,double lift,double roll,const B
     point+=(flatForward-forward)*pivot;
     // A rigid sole can bridge a triangle seam. Raise the entire sole by the
     // largest residual at its perimeter, keeping at least one point in contact.
-    double height=dot(surface(point)-point,up);
+    const auto contact=surface(point);
+    double height=dot(contact.support-point,up);
     for(const auto& xy:bootOutline) {
         const auto rim=point+right*xy[0]+forward*xy[1];
-        height=std::max(height,dot(surface(rim)-rim,up));
+        height=std::max(height,dot(surface(rim).support-rim,up));
     }
-    return {point+up*(height+lift),right,n,forward,false};
+    // Lift out of the compressed layer as weight transfers to the other foot.
+    const double unpack=contact.snowSink*smoothstep(0.,.085,lift);
+    return {point+up*(height+lift+unpack),right,n,forward,false};
 }
 Vec3 joint(Vec3 root,Vec3 end,Vec3 bend,double upper,double lower) {
     const auto delta=end-root;const double d=clamp(length(delta),std::abs(upper-lower)+1e-5,upper+lower-1e-5);
@@ -55,6 +58,7 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     };
     if(!initialized_ || length(base-lastBase_)>3.) {
         initialized_=true;lastBase_=base;forward_=look;plantBoth();supported_=grounded;
+        inWater_=frame.swimming ? 1. : 0.;crawl_=swimPitch_=swimPhase_=0;
     }
     if(grounded!=supported_) {plantBoth();supported_=grounded;lastBase_=base;}
     const double dt=clamp(seconds,0.,.15);
@@ -62,6 +66,11 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     const double distance=length(delta),speed=dt>1e-8 ? distance/dt : 0.;
     const bool walking=grounded && speed>.025;
     const auto direction=distance>1e-9 ? delta/distance : look;
+    const double drive=frame.swimming ? length(frame.swimDrive) : 0.;
+    const auto driveAcross=tangent(frame.swimDrive,up);
+    const auto bodyHeading=drive>.12 && length(driveAcross)>.08 ? normalized(driveAcross) : look;
+    const double stroke=smoothstep(.12,1.55,drive)*smoothstep(1.1,1.8,frame.waterDepth);
+    const double pitch=drive>.12 ? std::asin(clamp(dot(frame.swimDrive,up)/drive,-1.,1.)) : 0.;
     // Split long rendered frames along the actual path. Contacts stay in
     // planet coordinates when the terrain worker changes its local origin.
     const int count=std::max(1,static_cast<int>(std::ceil(dt*120)));
@@ -69,11 +78,19 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     for(int slice=1;slice<=count;++slice) {
         const auto center=lastBase_+(base-lastBase_)*(static_cast<double>(slice)/count);
         forward_=normalized(tangent(forward_,up));
-        const double yaw=std::acos(clamp(dot(forward_,look),-1.,1.));
-        const double allowance=walking ? radians(4) : radians(28);
-        forward_=turn(forward_,look,up,std::min(6.4*h,std::max(0.,yaw-allowance)));
+        const double yaw=std::acos(clamp(dot(forward_,bodyHeading),-1.,1.));
+        const double allowance=frame.swimming ? 0. : walking ? radians(4) : radians(28);
+        forward_=turn(forward_,bodyHeading,up,std::min(6.4*h,std::max(0.,yaw-allowance)));
         speed_+=(speed-speed_)*(1-std::exp(-12*h));
         activity_+=((walking ? 1. : 0.)-activity_)*(1-std::exp(-9*h));
+        if(frame.swimming || inWater_>0) {
+            inWater_+=((frame.swimming ? 1. : 0.)-inWater_)*(1-std::exp(-7*h));
+            crawl_+=(stroke-crawl_)*(1-std::exp(-3.5*h));
+            swimPitch_+=(clamp(pitch,-radians(58),radians(63))-swimPitch_)*(1-std::exp(-4*h));
+            swimPhase_+=h*mix(.62,.69+.20*smoothstep(1.5,2.6,drive),crawl_);
+            swimPhase_-=std::floor(swimPhase_);
+            if(!frame.swimming && inWater_<.001) inWater_=crawl_=swimPitch_=0;
+        }
         if(!grounded) continue;
         if(walking) {
             // One cycle spans two steps. Longer sprint strides add
@@ -157,9 +174,8 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     ExplorerPose pose{};pose.visible=true;pose.origin=base;pose.forward=forward_;pose.up=up;
     constexpr double thigh=.46,shin=.445;
     const double wave=activity_*std::sin(tau*phase_),bounce=activity_*.019*std::cos(2*tau*phase_);
-    // Deep snow raises both soles relative to the navigation capsule. Keep
-    // the hips over the support surface when the boots rise together.
-    const double support=grounded ? clamp(dot(surface(base)-base,up),-.20,.18) : 0;
+    // Follow the weight-bearing layer, including the local terrain mesh offset.
+    const double support=grounded ? clamp(dot(surface(base).support-base,up),-.20,.18) : 0;
     pose.pelvis={-.017*wave,.995+bounce+support,.104};
     for(int i=0;i<2;++i) {
         const double side=i ? 1. : -1.;
@@ -195,6 +211,7 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
         pose.elbow[i]=pose.shoulder[i]+Vec3{side*.060,-.292,.010-swing*.50};
         pose.wrist[i]=pose.elbow[i]+Vec3{side*.020,-.236,-.107-swing*.70};
     }
+    if(inWater_>0) poseSwimmer(pose,grounded);
     return pose;
 }
 }

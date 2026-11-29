@@ -197,7 +197,7 @@ double Snow::depth(Vec3 p,const Sample& reference) const {
     const auto s=sample(p);return s.available ? mix(referenceSnowDepth(reference),s.depth,s.weight) : referenceSnowDepth(reference);
 }
 double Snow::walkingDepth(Vec3 p) const {
-    const auto s=sample(p);return s.available ? std::max(0.,s.depth-.18)*s.weight : 0;
+    const auto s=sample(p);return s.available ? (s.depth-bootPenetration(s.depth))*s.weight : 0;
 }
 SnowAtmosphere Snow::atmosphere(const World& w,const Weather& weather,Vec3 p,double elevation) const {
     SnowAtmosphere a;if(!enabled_) return a;

@@ -10,8 +10,15 @@ namespace planet {
 struct BodyFrame {
     Vec3 eye,up,forward;
     bool grounded=true,swimming=false,flying=false;
+    Vec3 swimDrive{}; // Intentional propulsion in world metres per second, excluding the current.
+    double waterDepth=4;
 };
-using BodySurface=std::function<Vec3(Vec3)>;
+struct BodyContact {
+    Vec3 support;
+    double snowSink;
+    BodyContact(Vec3 point,double sink=0) : support(point),snowSink(sink) {}
+};
+using BodySurface=std::function<BodyContact(Vec3)>;
 struct BootPose {
     Vec3 sole,right,normal,forward;
     bool planted=false;
@@ -19,6 +26,8 @@ struct BootPose {
 struct ExplorerPose {
     bool visible=false;
     Vec3 origin,up,forward,pelvis;
+    Vec3 torsoUp{0,1,0},torsoRight{1,0,0};
+    double crawl=0;
     std::array<Vec3,2> hip,knee,ankle,shoulder,elbow,wrist;
     std::array<BootPose,2> boots;
 };
@@ -31,6 +40,7 @@ public:
     void reset();
     ExplorerPose update(const BodyFrame& frame,double seconds,const BodySurface& surface);
 private:
+    void poseSwimmer(ExplorerPose& pose,bool grounded) const;
     struct Foot {
         Vec3 point,start,forward,startForward;
         double lift=0,roll=0,initialLift=0,progress=1;
@@ -39,6 +49,7 @@ private:
     Vec3 lastBase_{},forward_{},lastDirection_{};
     std::array<Foot,2> feet_{};
     double phase_=0,activity_=0,speed_=0;
+    double inWater_=0,crawl_=0,swimPhase_=0,swimPitch_=0;
     bool initialized_=false,moving_=false,supported_=false;
 };
 struct BodyVertex {Vec3 point,normal;};

@@ -252,7 +252,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
     }
     mesh.waterRevision=water.revision(); mesh.waterSteps=water.steps();
     const auto interpolate=[&](const Vertex& a,const Vertex& b,double t) {
-        Vertex v=a; v.unit=normalized(a.unit*(1-t)+b.unit*t); v.height=world.elevation(v.unit);v.sample.elevation=v.height;
+        Vertex v=a; v.snow=0; v.unit=normalized(a.unit*(1-t)+b.unit*t); v.height=world.elevation(v.unit);v.sample.elevation=v.height;
         const Vec3 relative=v.unit*(radius+v.height)-mesh.anchor*radius;
         v.position={dot(relative,mesh.east),dot(relative,mesh.anchor),dot(relative,mesh.north)};
         v.normal=normalized(a.normal*(1-t)+b.normal*t);
@@ -300,7 +300,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
             for(std::size_t i=1;i+1<polygon.size();++i) {
                 const auto a=polygon[0].position,b=polygon[i].position,c=polygon[i+1].position;
                 if(std::max({std::hypot(a.x,a.z),std::hypot(b.x,b.z),std::hypot(c.x,c.z)})<1200) mesh.casters.push_back({a,b,c});
-                mesh.footing.add(a,b,c);
+                mesh.footing.add(a,b,c,{polygon[0].snow,polygon[i].snow,polygon[i+1].snow});
                 terrainVertex(polygon[0]); terrainVertex(polygon[i]); terrainVertex(polygon[i+1]);
             }
         }

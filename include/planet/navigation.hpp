@@ -23,6 +23,7 @@ public:
     bool grounded() const { return grounded_; }
     bool underground() const { return underground_; }
     bool swimming() const { return swimming_; }
+    Vec3 swimDrive() const {return swimDrive_;}
     bool underwater() const { return underwater_; }
     bool flying = false;
     double flightSpeed = 250.0;
@@ -38,7 +39,7 @@ private:
     bool obstacleYoung_=false;
     std::optional<CaveSite> cave_;
     Vec3 up_, heading_;
-    Vec3 swimVelocity_{};
+    Vec3 swimVelocity_{},swimDrive_{};
     double altitude_ = 0, pitch_ = 0, verticalSpeed_ = 0;
     bool grounded_ = true, jumpHeld_ = false, underground_=false,swimming_=false,underwater_=false;
 };

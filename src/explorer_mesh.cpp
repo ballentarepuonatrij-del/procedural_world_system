@@ -73,14 +73,21 @@ void boot(std::vector<BodyFace>& mesh,const BootPose& b) {
 }
 void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
     mesh.clear();if(!p.visible) return;mesh.reserve(1850);
-    const auto hip=p.pelvis;
-    loft(mesh,std::array{oval(hip+Vec3{0,-.092,0},.167,.110),oval(hip,.181,.133),
-        oval(hip+Vec3{0,.112,0},.155,.112)},std::array{pants,pants});
-    const auto chest=(p.shoulder[0]+p.shoulder[1])*.5;
-    loft(mesh,std::array{jacketRing(hip+Vec3{0,.069,0},.181,.135),jacketRing(hip+Vec3{0,.102,0},.189,.143),
-        jacketRing(hip+Vec3{0,.168,.003},.187,.149),jacketRing(chest+Vec3{0,-.164,-.010},.209,.161),
-        jacketRing(chest+Vec3{0,-.052,0},.243,.158),jacketRing(chest+Vec3{0,.003,.005},.202,.123),
-        jacketRing(chest+Vec3{0,.040,.009},.092,.084),jacketRing(chest+Vec3{0,.057,.012},.087,.079)},
+    const auto hip=p.pelvis,chest=(p.shoulder[0]+p.shoulder[1])*.5;
+    const auto back=cross(p.torsoRight,p.torsoUp);
+    const auto attached=[&](Vec3 anchor,auto ring) {
+        for(auto& v:ring) v=anchor+p.torsoRight*v.x+p.torsoUp*v.y+back*v.z;
+        return ring;
+    };
+    const auto seat=[&](double y,double w,double d){return attached(hip,oval({0,y,0},w,d));};
+    loft(mesh,std::array{seat(-.092,.167,.110),seat(0,.181,.133),seat(.112,.155,.112)},std::array{pants,pants});
+    const auto jacketAt=[&](Vec3 anchor,double y,double z,double w,double d) {
+        return attached(anchor,jacketRing({0,y,z},w,d));
+    };
+    loft(mesh,std::array{jacketAt(hip,.069,0,.181,.135),jacketAt(hip,.102,0,.189,.143),
+        jacketAt(hip,.168,.003,.187,.149),jacketAt(chest,-.164,-.010,.209,.161),
+        jacketAt(chest,-.052,0,.243,.158),jacketAt(chest,.003,.005,.202,.123),
+        jacketAt(chest,.040,.009,.092,.084),jacketAt(chest,.057,.012,.087,.079)},
         std::array{rib,jacket,jacket,jacket,jacket,jacket,rib},false,9);
     for(int i=0;i<2;++i) {
         const double side=i ? 1. : -1.;
@@ -106,9 +113,10 @@ void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
             oval(thumb+fore*.034,.017,.019,fore)},std::array{skin,skin});
     }
     // A complete neck and head cast the explorer's shadow in first person.
-    loft(mesh,std::array{oval(chest+Vec3{0,.035,.012},.069,.069),oval({0,1.571,.163},.066,.071),
-        oval({0,1.614,.139},.073,.096),oval({0,1.696,.150},.092,.115),
-        oval({0,1.779,.161},.095,.111),oval({0,1.837,.167},.080,.091),oval({0,1.865,.169},.047,.054)},
+    const auto head=[&](double y,double z,double w,double d){return attached(chest,oval({0,y,z},w,d));};
+    loft(mesh,std::array{head(.035,.012,.069,.069),head(.122,-.035,.066,.071),
+        head(.165,-.059,.073,.096),head(.247,-.048,.092,.115),head(.330,-.037,.095,.111),
+        head(.388,-.031,.080,.091),head(.416,-.029,.047,.054)},
         std::array{skin,skin,skin,skin,skin,skin},true);
 }
 }

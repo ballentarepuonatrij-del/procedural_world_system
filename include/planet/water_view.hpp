@@ -2,6 +2,9 @@
 #include "planet/terrain_mesh.hpp"
 
 namespace planet {
+inline double openWaterOpacity(double distance,double fresnel) {
+    return .20+.75*(-std::expm1(-std::max(0.,distance)*.2))+.45*fresnel;
+}
 // Six-plane conservative visibility. A shared nonzero bit rejects a primitive;
 // vertices outside different planes can still form a visible triangle.
 class ViewFrustum {

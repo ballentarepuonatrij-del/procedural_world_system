@@ -58,6 +58,7 @@ public:
     SnowSample sample(Vec3 unit) const;
     SnowSample sampleLocal(double x,double z) const;
     double depth(Vec3 unit,const Sample& reference) const;
+    static constexpr double bootPenetration(double depth) {return clamp(depth,0.,.18);}
     double walkingDepth(Vec3 unit) const;
     Vec3 directionAt(double x,double z) const;
     SnowAtmosphere atmosphere(const World& world,const Weather& weather,Vec3 unit,double elevation) const;

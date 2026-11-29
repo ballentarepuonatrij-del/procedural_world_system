@@ -477,6 +477,8 @@ public:
                 << "\ncave_triangles=" << renderer_->caveCount() << "\nlandform=" << landformName(world_.relief(explorer_.up()).type)
                 << "\nmaterial_backend=" << renderer_->materialBackend()
                 << "\nsurface_style=" << surfaceStyleName(view_.surfaceStyle)
+                << "\nbody_triangles=" << renderer_->explorerPainter().triangles() << "\nbody_shadow_triangles=" << renderer_->explorerPainter().shadowTriangles()
+                << "\nbody_left_planted=" << renderer_->explorerPainter().pose().boots[0].planted << "\nbody_right_planted=" << renderer_->explorerPainter().pose().boots[1].planted
                 << "\ndetail_objects=" << renderer_->detailCount()
                 << "\ndistant_trees=" << renderer_->distantTreeCount() << "\nhorizon_triangles=" << renderer_->horizonTriangles() << "\ndistant_clouds=" << renderer_->distantCloudCount()
                 << "\ncloud_sprites=" << renderer_->cloudCount() << "\nweather_steps=" << simulation_.weather.steps()

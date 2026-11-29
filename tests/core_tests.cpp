@@ -1,4 +1,5 @@
 #include "planet/navigation.hpp"
+#include "planet/explorer_body.hpp"
 #include "planet/weather.hpp"
 #include "planet/hydrology.hpp"
 #include "planet/sound.hpp"
@@ -64,7 +65,9 @@ void walkTo(Explorer& explorer,const World& world,Vec3 target,const Hydrology* w
 #include "caustic_tests.hpp"
 #include "geology_tests.hpp"
 #include "distant_tests.hpp"
+#include "explorer_body_tests.hpp"
 void registerTests() {
+    registerExplorerBodyTests();
     registerDistantTests();
     registerGeologyTests();
     registerFoliageTests();

@@ -300,6 +300,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
             for(std::size_t i=1;i+1<polygon.size();++i) {
                 const auto a=polygon[0].position,b=polygon[i].position,c=polygon[i+1].position;
                 if(std::max({std::hypot(a.x,a.z),std::hypot(b.x,b.z),std::hypot(c.x,c.z)})<1200) mesh.casters.push_back({a,b,c});
+                mesh.footing.add(a,b,c);
                 terrainVertex(polygon[0]); terrainVertex(polygon[i]); terrainVertex(polygon[i+1]);
             }
         }
@@ -320,6 +321,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                 };
                 for(std::size_t i=1;i+1<polygon.size();++i) {
                     const auto a=point(polygon[0]),b=point(polygon[i]),c=point(polygon[i+1]);
+                    if(side==2) mesh.footing.add(a,b,c);
                     auto normal=normalized(cross(b-a,c-a));
                     if((normal.y>0)!=(side==2)) normal=-normal;
 

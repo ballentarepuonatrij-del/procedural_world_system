@@ -20,6 +20,17 @@ struct DrawTimer {
 };
 }
 namespace {
+// Looking down brings the eyes forward of the shoulders. Keep the foot
+// anchors on the navigation capsule as the head leans within its radius.
+Vec3 surfaceEye(const Explorer& explorer,double radius) {
+    const double lean=explorer.flying ? 0 : .225*smoothstep(radians(25),radians(82),-explorer.pitch());
+    return explorer.up()*(radius+explorer.altitude())+explorer.horizontalForward()*lean;
+}
+double surfaceNearPlane(const Explorer& explorer,bool submerged) {
+    if(submerged || explorer.underground()) return .08;
+    if(explorer.flying) return .25;
+    return mix(.25,.075,smoothstep(radians(34),radians(69),-explorer.pitch()));
+}
 void perspective(double fov,double aspect,double nearPlane,double farPlane) {
     const double top = nearPlane*std::tan(fov/2);
     glMatrixMode(GL_PROJECTION); glLoadIdentity();
@@ -221,6 +232,7 @@ void Renderer::uploadTerrain(TerrainMesh mesh) {
 void Renderer::adoptTerrain(TerrainMesh mesh) {
     treeViewWidth_=0;treeCatalogue_=std::move(mesh.treeCatalogue);terrainBatches_=std::move(mesh.batches);
     horizonTriangles_=mesh.horizonTriangles;treeCards_=std::move(mesh.treeCards);
+    footing_=std::move(mesh.footing);
     canopy_=std::move(mesh.canopy);canopyYoung_=mesh.youngFlora;canopyAge_=mesh.canopyAge;canopySites_=mesh.canopySites;
     anchor_=mesh.anchor;east_=mesh.east;north_=mesh.north;terrainStep_=mesh.spacing;terrainEyeHeight_=mesh.eyeHeight;
     waterRevision_=mesh.waterRevision;waterSteps_=mesh.waterSteps;snowRevision_=mesh.snowRevision;lastTerrainTime_=mesh.seconds;
@@ -587,7 +599,7 @@ void Renderer::prepareGrass(const World& world,const Explorer& explorer,const Si
         const bool enabled=view.foliageEnabled && !explorer.underground() && world.modules().enabled(Module::SurfaceDetail);
         if(enabled) foliageField_.advance(modelDt,contactDt,velocity,explorer.up()*(radius+explorer.altitude()),contacts);
         const ViewFrustum frustum(eye,local(explorer.forward()),local(explorer.up()),radians(72),
-            static_cast<double>(view.width)/view.height,explorer.underground() || explorer.underwater() ? .08 : .25,400000);
+            static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater()),400000);
         foliagePainter_.prepare(foliageField_,{east_,anchor_,north_,std::remainder(view.seconds*.8,tau),clamp(length(velocity)/12,0.,1.),enabled},frustum);
     }
     if(grassDraw_.visibility<=0) return;
@@ -654,7 +666,7 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
             });
         }
     }
-    if((!shadowCount_ && deerShadows_.empty()) || dot(sun,shadowSun_)<std::cos(radians(6))) return;
+    if((!shadowCount_ && deerShadows_.empty() && !explorerPainter_.shadowTriangles()) || dot(sun,shadowSun_)<std::cos(radians(6))) return;
     shadowsUsed_=true;
     glPushAttrib(GL_ALL_ATTRIB_BITS);
     glDisable(GL_LIGHTING);glDisable(GL_FOG);glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);
@@ -669,7 +681,7 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
     const auto volumes=[&] {
         glCallList(shadows_);glBegin(GL_TRIANGLES);
         for(const auto& t:deerShadows_) for(const auto p:{t.a,t.b,t.c}) glVertex3d(p.x,p.y,p.z);
-        glEnd();
+        glEnd();explorerPainter_.cast();
     };
     if(stencilOpSeparate_ && stencilWrap_) {
         // Wrapped addition and subtraction commute. Count both faces in one
@@ -690,10 +702,12 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
     if(textured) {glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,detailTexture_);}
     materials_.begin(textured);glCallLists(static_cast<GLsizei>(visibleTerrain_.size()),GL_UNSIGNED_INT,visibleTerrain_.data());materials_.end();glDisable(GL_TEXTURE_2D);
     glLightModeli(GL_LIGHT_MODEL_TWO_SIDE,GL_TRUE);foliagePainter_.draw(grassDraw_.wireframe ? 1 : 0);emitFauna();
+    if(explorerPainter_.shadowTriangles()) explorerPainter_.draw();
     grassPainter_.draw(grass_,grassField_,grassDraw_);
     glPopAttrib();
 }
 void Renderer::draw(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view) {
+    if(view.globe) explorerPainter_.reset();
     timings_={};deerCount_=0;snowCount_=coarseSnowCount_=blowingSnowCount_=0;deerFaces_.clear();deerShadows_.clear();
     opticalTriangles_=dustCount_=0;phenomena_={};phenomenaForcing_={};phenomenaForcing_.enabled=false;
     phenomenaSeconds_=view.seconds;
@@ -719,7 +733,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
     SkyConditions conditions;conditions.atmosphere=atmosphere;conditions.altitude=explorer.altitude();conditions.rainMmH=rain;
     if(simulation.weather.cloudsEnabled() && explorer.altitude()<simulation.weather.layerAltitude()) {
         conditions.cloudWater=simulation.weather.sample(explorer.up()).cloudWater;
-        const auto eye=explorer.up()*(world.config().radius+explorer.altitude());
+        const auto eye=surfaceEye(explorer,world.config().radius);
         const double shell=world.config().radius+simulation.weather.layerAltitude();
         const auto cloudAlong=[&](Vec3 direction) {
             const double along=dot(eye,direction);
@@ -847,9 +861,9 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         if(std::abs(simulation.flora.days()-lastFloraDay_)>=.25 || std::abs(simulation.flora.calendarDay()-lastFloraCalendar_)>=.25 || simulation.flora.young()!=lastYoung_) {
             buildObjects(world,simulation.flora);
         }
-        perspective(radians(72),static_cast<double>(view.width)/view.height,explorer.underground() || submerged ? 0.08 : 0.25,400000);
+        perspective(radians(72),static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,submerged),400000);
         const auto local=[&](Vec3 p) { return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)}; };
-        const Vec3 eye=local(explorer.up()*(world.config().radius+explorer.altitude())-anchor_*world.config().radius);
+        const Vec3 eye=local(surfaceEye(explorer,world.config().radius)-anchor_*world.config().radius);
         camera(eye,local(explorer.forward()),local(explorer.up()));
         if(submerged && view.headlamp) {
             glEnable(GL_LIGHT1);
@@ -887,7 +901,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             glMaterialfv(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE,material);
         } else { glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,detailTexture_); }
         const ViewFrustum terrainFrustum(eye,local(explorer.forward()),local(explorer.up()),radians(72),
-            static_cast<double>(view.width)/view.height,submerged || explorer.underground() ? .08 : .25,400000);
+            static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,submerged),400000);
         visibleTerrain_.clear();
         for(std::size_t i=0;i<terrainBatches_.size();++i) {
             const auto& batch=terrainBatches_[i];
@@ -900,6 +914,31 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         glLightModeli(GL_LIGHT_MODEL_TWO_SIDE,GL_TRUE);
         prepareGrass(world,explorer,simulation,view,travelSpeed,eye);
         {DrawTimer timer{timings_.foliage};foliagePainter_.draw(wireframe ? 1 : 0);}
+        const double radius=world.config().radius;
+        const auto origin=anchor_*radius,observerEye=explorer.up()*(radius+explorer.altitude());
+        const auto floorAt=[&](Vec3 point) {
+            const auto up=normalized(point);
+            const auto p=local(point-origin);
+            double y=0;
+            if(const auto ground=footing_.height(p)) y=*ground;
+            else {
+                double h=water.ground(world,up)+water.snow.walkingDepth(up);
+                if(const auto cave=world.caveSite(up)) {
+                    const auto column=cave->column(up);
+                    if(column.valid() && (explorer.underground() || column.ceiling>=h)) h=column.floor;
+                }
+                y=dot(up*(radius+h)-origin,anchor_);
+            }
+            if(liquid.ice.cover>0 && !explorer.underground()) {
+                const auto wet=liquidAt(world,&water,&simulation.motion,up);
+                if(wet.ice.supports && explorer.altitude()-Explorer::eyeHeight>=wet.surfaceLevel-.08)
+                    y=std::max(y,dot(up*(radius+wet.surfaceLevel)-origin,anchor_));
+            }
+            return origin+east_*p.x+anchor_*y+north_*p.z;
+        };
+        explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),explorer.flying},
+            view.frameSeconds,floorAt,origin,east_,north_,anchor_,keyLight_.direction,castShadows && !explorer.underground());
+        if(!explorer.underground() || !caveCount_) explorerPainter_.draw();
         prepareFauna(world,explorer,simulation.fauna,castShadows,keyLight_.direction);
         emitFauna();
         {DrawTimer timer{timings_.grass};grassPainter_.draw(grass_,grassField_,grassDraw_);}
@@ -919,6 +958,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
                 glLightf(GL_LIGHT1,GL_QUADRATIC_ATTENUATION,0.0018f);
             }
             glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,detailTexture_); materials_.begin(!wireframe);glCallList(caves_);materials_.end(); glDisable(GL_TEXTURE_2D);
+            if(explorer.underground()) explorerPainter_.draw();
             glPopAttrib(); // Restore the outdoor fog and light before the shadow receiver pass.
         }
         if(castShadows)
@@ -961,7 +1001,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
     if(!water.enabled() && !oceanEnabled && !world.modules().enabled(Module::InlandWaters)) return;
     const auto local=[&](Vec3 p) { return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)}; };
     const double radius=world.config().radius,sea=world.config().seaLevel;
-    const Vec3 origin=anchor_*radius,eye=explorer.up()*(radius+explorer.altitude());
+    const Vec3 origin=anchor_*radius,eye=surfaceEye(explorer,radius);
     const Vec3 sun=keyLight_.direction;
     auto& vertices=waterFrame_;auto& triangles=waterDraw_;
     vertices.resize(waterVertices_.size());triangles.clear();waterActiveTriangles_.clear();
@@ -969,7 +1009,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
     const auto& surface=waterSurface_.points();
     waterVisible_.assign(waterVertices_.size(),0);waterOutside_.resize(waterVertices_.size());
     const ViewFrustum frustum(local(eye-origin),local(explorer.forward()),local(explorer.up()),radians(72),
-        static_cast<double>(view.width)/view.height,explorer.underwater() || explorer.underground() ? .08 : .25,400000);
+        static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater()),400000);
     // Cauchy-Schwarz: sum of 24 amplitudes <= sqrt(3) * Hs. The
     // slightly larger bound also covers depth limiting and wave filtering.
     const double waveBound=2*motion.significantHeight();
@@ -1100,12 +1140,12 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
     if(!world.modules().enabled(Module::Rivers) || riverSegments_.empty()) return;
     const auto atlas=world.waterNetwork();const double radius=world.config().radius;
     const auto local=[&](Vec3 p) {const auto r=p-anchor_*radius;return Vec3{dot(r,east_),dot(r,anchor_),dot(r,north_)};};
-    const Vec3 eye=explorer.up()*(radius+explorer.altitude());
+    const Vec3 eye=surfaceEye(explorer,radius);
     const double clock=simulation.motion.seconds(),light=daylight;
     const bool moving=world.modules().enabled(Module::WaterMotion);
     const auto vector=[&](Vec3 p){return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)};};
     const ViewFrustum frustum(local(eye),vector(explorer.forward()),vector(explorer.up()),radians(72),
-        static_cast<double>(view.width)/view.height,explorer.underwater() || explorer.underground() ? .08 : .25,400000);
+        static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater()),400000);
     glPushAttrib(GL_ALL_ATTRIB_BITS);glDisable(GL_LIGHTING);glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,riverTexture_);
     glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);glDepthFunc(GL_LEQUAL);
     glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);
@@ -1316,7 +1356,7 @@ void Renderer::drawWeather(const World& world,const Explorer& explorer,const Sim
     if(!weather.windEnabled()) return;
     const auto local=[&](Vec3 p) { return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)}; };
     const Vec3 origin=anchor_*world.config().radius;
-    const Vec3 eye=explorer.up()*(world.config().radius+explorer.altitude());
+    const Vec3 eye=surfaceEye(explorer,world.config().radius);
     const Vec3 right=local(explorer.right()),up=local(normalized(cross(explorer.right(),explorer.forward())));
     const bool wire=view.surfaceStyle==SurfaceStyle::Wireframe;
     struct Sprite { Vec3 center; double distance,size,height; float alpha,shade; };
@@ -1427,7 +1467,7 @@ void Renderer::drawSnow(const World& world,const Explorer& explorer,const Simula
     if(flakes.empty()) return;
     const auto local=[&](Vec3 p) {const auto q=p-anchor_*world.config().radius;return Vec3{dot(q,east_),dot(q,anchor_),dot(q,north_)};};
     const auto vector=[&](Vec3 p) {return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)};};
-    const auto eye=explorer.up()*(world.config().radius+explorer.altitude());
+    const auto eye=surfaceEye(explorer,world.config().radius);
     const auto right=vector(explorer.right()),up=vector(normalized(cross(explorer.right(),explorer.forward())));
     const float light=static_cast<float>(.006+.97*daylight);
     glPushAttrib(GL_ALL_ATTRIB_BITS);glDisable(GL_LIGHTING);glDisable(GL_FOG);glEnable(GL_BLEND);
@@ -1454,7 +1494,7 @@ void Renderer::drawDust(const World& world,const Explorer& explorer) {
     const auto particles=dustParticles(world.config(),explorer.up(),explorer.altitude()-phenomenaForcing_.aboveGround,phenomenaSeconds_,phenomenaForcing_.velocity,phenomena_.dust);
     const auto local=[&](Vec3 p) {const auto q=p-anchor_*world.config().radius;return Vec3{dot(q,east_),dot(q,anchor_),dot(q,north_)};};
     const auto vector=[&](Vec3 p) {return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)};};
-    const auto eye=explorer.up()*(world.config().radius+explorer.altitude());
+    const auto eye=surfaceEye(explorer,world.config().radius);
     const auto right=vector(explorer.right()),up=vector(normalized(cross(explorer.right(),explorer.forward())));
     const float light=static_cast<float>(.008+.9*exposedColor(lighting_.ambient,exposure_).g);
     glPushAttrib(GL_ALL_ATTRIB_BITS);glDisable(GL_LIGHTING);glDisable(GL_FOG);glEnable(GL_BLEND);

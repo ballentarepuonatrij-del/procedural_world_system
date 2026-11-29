@@ -11,6 +11,7 @@
 #include "planet/win32_tone.hpp"
 #include "planet/win32_materials.hpp"
 #include "planet/win32_grass.hpp"
+#include "planet/win32_explorer.hpp"
 #include "planet/win32_foliage.hpp"
 #include "planet/win32_water.hpp"
 #include "planet/water_view.hpp"
@@ -66,11 +67,12 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
     void clockChanged() {++terrainEpoch_;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;}
-    void invalidate() {distantClouds_.invalidate(); dirty_=true;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;materials_.invalidate();waterSurface_.invalidate();grassField_.clear();foliageField_.clear();grassActors_.clear();grassPlayer_.reset();grassWindShort_={};grassWindTall_={};++terrainEpoch_; }
+    void invalidate() {explorerPainter_.reset();distantClouds_.invalidate(); dirty_=true;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;materials_.invalidate();waterSurface_.invalidate();grassField_.clear();foliageField_.clear();grassActors_.clear();grassPlayer_.reset();grassWindShort_={};grassWindTall_={};++terrainEpoch_; }
     void draw(const World& world, const Explorer& explorer, const Simulation& simulation,const ViewState& view);
     void capture(const std::filesystem::path& path, int width, int height) const;
     std::string device() const;
     std::size_t detailCount() const { return detailCount_; }
+    const ExplorerPainter& explorerPainter() const {return explorerPainter_;}
     std::size_t distantTreeCount() const {return distantTreesDrawn_;}
     std::size_t distantCloudCount() const {return distantCloudCount_;}
     std::size_t horizonTriangles() const {return horizonTriangles_;}
@@ -211,6 +213,8 @@ private:
     std::optional<Config> geologyConfig_;
     double terrainStep_=2, terrainEyeHeight_=0;
     CanopyCover canopy_;
+    FootingSurface footing_;
+    ExplorerPainter explorerPainter_;
     double canopyAge_=0;
     bool canopyYoung_=false,canopySites_=false;
     bool dirty_=true, globeDirty_=true;

@@ -1,5 +1,6 @@
 #pragma once
 #include "planet/hydrology.hpp"
+#include "planet/footing.hpp"
 #include "planet/shadows.hpp"
 #include "planet/materials.hpp"
 #include "planet/grass.hpp"
@@ -38,6 +39,7 @@ struct TerrainBatch {std::size_t first,count;Vec3 center;double radius;};
 struct TerrainMesh {
     Vec3 anchor,east,north;
     CanopyCover canopy;
+    FootingSurface footing;
     std::size_t horizonTriangles=0;
     std::vector<TreeCard> treeCards;
     std::shared_ptr<const DistantTreeCatalogue> treeCatalogue;

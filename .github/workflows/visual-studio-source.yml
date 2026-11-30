@@ -1,0 +1,53 @@
+name: Visual Studio source release
+
+on:
+  push:
+    paths:
+      - 'releases/*-source.zip'
+      - '.github/workflows/visual-studio-source.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Release, Debug]
+    env:
+      CONFIGURATION: ${{ matrix.configuration }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Extract the published source ZIP
+        shell: pwsh
+        run: |
+          $project = Get-Content CMakeLists.txt -Raw
+          $version = [regex]::Match($project, 'project\(PlanetLab\s+VERSION\s+(\d+\.\d+\.\d+)').Groups[1].Value
+          $zip = Get-Item "releases/PlanetLab-$version-source.zip"
+          $entry = "$((Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($zip.Name)"
+          if ($entry -notin (Get-Content releases/SHA256SUMS.txt)) { throw "Checksum mismatch for $zip" }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath "$env:RUNNER_TEMP/PlanetLab source"
+      - name: Build solution with Visual Studio 2026
+        shell: pwsh
+        run: |
+          Set-Location "$env:RUNNER_TEMP/PlanetLab source/PlanetLab-source"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products '*' -version '[18.0,19.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild\Current\Bin\amd64\MSBuild.exe'
+          if (!$msbuild) { throw 'MSBuild for Visual Studio 2026 was not found' }
+          & $msbuild PlanetLab.sln /m /nologo /verbosity:minimal /p:Platform=x64 "/p:Configuration=$env:CONFIGURATION"
+          exit $LASTEXITCODE
+      - name: Run binaries from the solution
+        shell: pwsh
+        run: |
+          Set-Location "$env:RUNNER_TEMP/PlanetLab source/PlanetLab-source/build/msvc/x64/$env:CONFIGURATION"
+          if (!(Test-Path PlanetLab.exe)) { throw 'Missing desktop application' }
+          & .\planet_cli.exe --seed 42 --sample 12 25
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\planet_tests.exe sound
+          exit $LASTEXITCODE

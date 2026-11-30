@@ -70,18 +70,18 @@ private:
         unsigned remaining=0;
     };
     struct Ambience {
-        Cycle gust,lap,breaker;
+        Cycle gust,lap;
         Resonator lowHowl,highHowl;
         std::array<Bubble,6> bubbles{};
         std::uint32_t bubbleRng=1,excitationRng=1;
         double nextBubble=0,gustLevel=0,howlLevel=0,howlFrequency=0,highFrequency=0;
-        double lapFront=0,lapWash=0,freshwaterWash=0,rippleFrequency=0,crest=0,impact=0,backwash=0;
+        double lapWash=0,rippleFrequency=0;
     };
     struct Voice { bool active=false;std::uint64_t delay=0,age=0,duration=0;double amplitude=0,pan=0,cutoff=0,low=0,rumble=0;std::uint32_t rng=1;Vec3 source{}; };
     void reset(std::uint64_t seed);
     static double noise(std::uint32_t& state);
     static constexpr unsigned controlFrames=128;
-    void updateAmbience();
+    void updateAmbience(double shorePeriod);
     std::array<double,2> renderBubbles();
     Ambience ambience_;
     SoundScene scene_;
@@ -91,7 +91,7 @@ private:
     std::size_t nextSeen_=0,seenCount_=0;
     std::array<std::uint32_t,2> rng_{};
     double volume_=0,wind_=0,rain_=0,water_=0,rustle_=0,under_=0,shelter_=0;
-    double stream_=0,coastalLapping_=0,freshwaterLapping_=0,breakers_=0;
+    double stream_=0,shoreLevel_=0;
     std::uint64_t samples_=0,thunderCount_=0;
     bool initialized_=false;
 };

@@ -17,9 +17,9 @@ void SoundSynth::reset(std::uint64_t seed) {
     rng_={static_cast<std::uint32_t>(hash64(seed+91237))|1U,static_cast<std::uint32_t>(hash64(seed+15279))|1U};
     const auto state=[&](unsigned salt) { return static_cast<std::uint32_t>(hash64(seed+salt))|1U; };
     ambience_={};
-    ambience_.gust.rng=state(3107);ambience_.lap.rng=state(7611);ambience_.breaker.rng=state(11791);
+    ambience_.gust.rng=state(3107);ambience_.lap.rng=state(7611);
     ambience_.bubbleRng=state(5303);ambience_.excitationRng=state(9509);
-    volume_=wind_=rain_=water_=rustle_=under_=shelter_=stream_=coastalLapping_=freshwaterLapping_=breakers_=0;
+    volume_=wind_=rain_=water_=rustle_=under_=shelter_=stream_=shoreLevel_=0;
     samples_=0;thunderCount_=0;initialized_=false;
 }
 double SoundSynth::noise(std::uint32_t& state) {
@@ -77,7 +77,7 @@ double SoundSynth::Cycle::advance(double seconds,double typicalPeriod) {
     age+=seconds;
     return phase;
 }
-void SoundSynth::updateAmbience() {
+void SoundSynth::updateAmbience(double shorePeriod) {
     constexpr double dt=static_cast<double>(controlFrames)/sampleRate;
     auto& a=ambience_;
     const double gust=a.gust.advance(dt,6.7-2.7*wind_);
@@ -87,16 +87,10 @@ void SoundSynth::updateAmbience() {
     a.highFrequency=2*std::sin(pi*pitch*(1.51+.19*a.gust.strength)/sampleRate);
     a.howlLevel=smoothstep(.13,.55,wind_)*(.14+.86*a.gustLevel);
 
-    const double lapPeriod=clamp(scene_.wavePeriod*.46,.8,2.4)*(1+.85*scene_.freshwaterLapShare);
-    const double lap=a.lap.advance(dt,lapPeriod);
-    a.lapFront=a.lap.strength*smoothstep(.035,.095,lap)*(1-smoothstep(.11,.24,lap));
-    a.lapWash=a.lap.strength*smoothstep(.08,.23,lap)*(1-smoothstep(.25,.69,lap));
-    a.freshwaterWash=a.lap.strength*smoothstep(.05,.25,lap)*(1-smoothstep(.31,.71,lap));
-    a.rippleFrequency=2*std::sin(pi*(350+300*a.lap.strength+280*a.lapFront)/sampleRate);
-    const double wave=a.breaker.advance(dt,std::max(2.3,scene_.wavePeriod));
-    a.crest=a.breaker.strength*smoothstep(.015,.27,wave)*(1-smoothstep(.31,.53,wave));
-    a.impact=a.breaker.strength*smoothstep(.255,.283,wave)*(1-smoothstep(.30,.42,wave));
-    a.backwash=a.breaker.strength*smoothstep(.27,.40,wave)*(1-smoothstep(.44,.94,wave));
+    const double lap=a.lap.advance(dt,shorePeriod);
+    a.lapWash=a.lap.strength*smoothstep(.05,.25,lap)*(1-smoothstep(.31,.71,lap));
+    const double rippleCrest=a.lap.strength*smoothstep(.035,.095,lap)*(1-smoothstep(.11,.24,lap));
+    a.rippleFrequency=2*std::sin(pi*(350+300*a.lap.strength+280*rippleCrest)/sampleRate);
 
     // Short damped resonances overlap in a brook. Wider channels favour lower,
     // less prominent bubbles over a stronger continuous rush.
@@ -127,17 +121,19 @@ void SoundSynth::render(std::span<std::int16_t> pcm) {
     if(pcm.size()%channels) throw std::invalid_argument("Audio buffer must contain stereo frames");
     constexpr double smooth=1.0/(sampleRate*.04),slow=1.0/(sampleRate*.12);
     const double target=scene_.audible ? scene_.volume : 0;
-    const double freshwaterLap=scene_.lapping*scene_.freshwaterLapShare;
-    const double coastalLap=scene_.lapping-freshwaterLap;
+    // Both controls describe waves reaching the same shore. Use one wash so
+    // overlapping ripple and breaker estimates cannot add a second transient.
+    const double shoreLevel=std::max(scene_.lapping,scene_.breakers);
+    const double ripplePeriod=clamp(scene_.wavePeriod*.46,.8,2.4)*1.85;
+    const double swellShare=shoreLevel>0 ? scene_.breakers/shoreLevel : 0;
+    const double shorePeriod=mix(ripplePeriod,std::max(2.3,scene_.wavePeriod),swellShare);
     const std::array<double,2> windPan{std::sqrt((1-scene_.windPan*.5)/2),std::sqrt((1+scene_.windPan*.5)/2)};
     const std::array<double,2> waterPan{std::sqrt((1-scene_.waterPan*.6)/2),std::sqrt((1+scene_.waterPan*.6)/2)};
     const std::array<double,2> streamPan{std::sqrt((1-scene_.streamPan*.78)/2),std::sqrt((1+scene_.streamPan*.78)/2)};
     for(std::size_t frame=0;frame<pcm.size()/channels;++frame) {
         volume_+=(target-volume_)*smooth;if(target==0 && volume_<1e-6) volume_=0;
         wind_+=(scene_.wind-wind_)*slow;rain_+=(scene_.rain-rain_)*slow;water_+=(scene_.water-water_)*slow;rustle_+=(scene_.rustle-rustle_)*slow;
-        stream_+=(scene_.stream-stream_)*slow;breakers_+=(scene_.breakers-breakers_)*slow;
-        coastalLapping_+=(coastalLap-coastalLapping_)*slow;
-        freshwaterLapping_+=(freshwaterLap-freshwaterLapping_)*slow;
+        stream_+=(scene_.stream-stream_)*slow;shoreLevel_+=(shoreLevel-shoreLevel_)*slow;
         under_+=(static_cast<double>(scene_.underwater)-under_)*smooth;shelter_+=(static_cast<double>(scene_.sheltered)-shelter_)*smooth;
         std::array<double,2> thunder{};
         for(auto& v:voices_) if(v.active) {
@@ -150,7 +146,7 @@ void SoundSynth::render(std::span<std::int16_t> pcm) {
             thunder[0]+=sound*std::sqrt((1-v.pan)/2);thunder[1]+=sound*std::sqrt((1+v.pan)/2);
             if(++v.age>=v.duration) v.active=false;
         }
-        if(samples_%controlFrames==0) updateAmbience();
+        if(samples_%controlFrames==0) updateAmbience(shorePeriod);
         auto& a=ambience_;
         const double excitation=noise(a.excitationRng);
         const double howl=a.lowHowl.filter(excitation,a.howlFrequency,.058)
@@ -173,12 +169,9 @@ void SoundSynth::render(std::span<std::int16_t> pcm) {
             const double leaves=(n-f.windLow)*.065*rustle_*gust;
             const double rain=(f.rainLow-f.rainHigh)*.27*rain_;
             const double stream=(bubbles[ch]+(.53+.68*scene_.streamSize)*mid+.37*foam)*stream_*f.streamGain;
-            const double seaLap=(.45*ripple*a.lapFront+(.63*mid+.28*foam)*a.lapWash)*coastalLapping_;
-            const double pondLap=(.24*f.waterMid+.16*f.waterBody+.032*ripple)*a.freshwaterWash*freshwaterLapping_;
-            const double surf=(1.35*f.waterBody*a.crest+(3.4*f.waterBody+.94*mid)*a.impact
-                              +(.85*mid+.61*foam)*a.backwash)*breakers_;
+            const double shore=(.24*f.waterMid+.16*f.waterBody+.032*ripple)*a.lapWash*shoreLevel_;
             const double sea=(.62*f.waterBody+.37*mid)*water_;
-            double sound=wind+leaves+rain+stream+(seaLap+pondLap+surf+sea)*f.shoreGain+thunder[ch];
+            double sound=wind+leaves+rain+stream+(shore+sea)*f.shoreGain+thunder[ch];
             f.under+=(sound-f.under)*.035;f.cave+=(sound-f.cave)*.12;
             sound=mix(sound,f.under*.32,under_);sound=mix(sound,f.cave*.12,shelter_);
             f.dc+=(sound-f.dc)*.0007;sound=(sound-f.dc)*volume_;

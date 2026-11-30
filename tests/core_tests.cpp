@@ -739,7 +739,7 @@ void registerTests() {
         Simulation pond(world,place.position,79*86400,7.);
         const auto open=sampler.sample(world,pond,listener);
         require(open.lapping>.15 && open.breakers==0 && open.stream==0,"Only small laps reach the dry pond shore");
-        near(open.freshwaterLapShare,1,1e-9,"A pond bank selects the freshwater sound");
+        near(open.freshwaterLapShare,1,1e-9,"The surveyed shore belongs to the pond");
         pond.water.setIceExperiment(IceExperiment::Freeze);
         pond.water.previewIce(world,pond.weather,48*3600);
         require(sampler.sample(world,pond,listener).lapping<open.lapping*.05,"Ice at the source quiets the same shore without moving");
@@ -750,8 +750,8 @@ void registerTests() {
         Simulation sea(world,coast.position,79*86400,28.);
         listener.teleport(world,coast.position,&sea.water);
         const auto surf=sampler.sample(world,sea,listener);
-        require(surf.breakers>.45 && surf.wavePeriod>2 && surf.lapping>0,"Exposed coast has swell, impact and wash");
-        near(surf.freshwaterLapShare,0,0,"An ocean shore selects coastal lapping");
+        require(surf.breakers>.45 && surf.wavePeriod>2 && surf.lapping>0,"Exposed coast has both swell and ripples");
+        near(surf.freshwaterLapShare,0,0,"The surveyed shore belongs to the ocean");
         listener.look(pi,0);
         near(sampler.sample(world,sea,listener).waterPan,-surf.waterPan,1e-8,"Turning reverses the shore bearing");
         const auto offshore=world.findCoast().lookToward;
@@ -782,7 +782,7 @@ void registerTests() {
         s.wind=0;s.stream=.8;const auto stream=levels(s);
         require(quantile(stream,.1)>400 && quantile(stream,.9)<2*quantile(stream,.1),"A brook sustains flow between bubbles");
         s.stream=0;s.lapping=1;const auto lap=levels(s);
-        require(quantile(lap,.85)>600 && quantile(lap,.15)<10,"Laps are short and separated");
+        require(quantile(lap,.85)>250 && quantile(lap,.15)<10,"Soft laps are audible between quieter intervals");
         s.lapping=0;s.breakers=1;s.wavePeriod=2.5;
         const auto countCrests=[](const auto& v) {
             const double high=*std::max_element(v.begin(),v.end())*.46;
@@ -795,41 +795,38 @@ void registerTests() {
         };
         const auto shortSea=levels(s);s.wavePeriod=6.5;const auto swell=levels(s);
         require(countCrests(shortSea)>=countCrests(swell)+2,"The measured wave period controls the time between breakers");
-        require(quantile(swell,.95)>quantile(lap,.95)*1.3,"Surf carries a stronger crest than soft lapping");
+        for(const auto* waves:{&lap,&shortSea,&swell}) {
+            const double peak=*std::max_element(waves->begin(),waves->end());
+            for(std::size_t i=1;i<waves->size();++i)
+                require((*waves)[i]-(*waves)[i-1]<.35*peak,"No abrupt rise in a 50 ms shoreline window");
+        }
     });
-    test("sound","Freshwater ripples have lower peaks, softer timbre and longer intervals",[] {
-        struct Levels {double energy=0,difference=0,peak=0;unsigned crests=0;};
-        const auto measure=[](double freshwater) {
-            SoundScene scene;scene.audible=true;scene.volume=1;scene.lapping=.8;
-            scene.wavePeriod=2.27;scene.freshwaterLapShare=freshwater;
-            SoundSynth synth;synth.setScene(scene);
-            std::array<std::int16_t,1920> pcm{};
-            std::array<double,650> windows{}; // 20 ms per window, thirteen seconds in all
-            Levels result;double previous=0;
-            for(double& rms:windows) {
-                synth.render(pcm);
-                double sum=0;
-                for(std::size_t i=0;i<pcm.size();i+=2) {
-                    const double sample=pcm[i],delta=sample-previous;
-                    previous=sample;sum+=sample*sample;result.difference+=delta*delta;
-                    result.peak=std::max(result.peak,std::abs(sample));
-                }
-                result.energy+=sum;rms=std::sqrt(sum/(pcm.size()/2));
+    test("sound","Coastal laps and breaking waves use the pond wash throughout a shore transition",[] {
+        SoundSynth pond,coast,surf;
+        std::array<std::int16_t,4800> reference{},coastal{},breaking{};
+        SoundScene scene;scene.audible=true;scene.volume=1;scene.wavePeriod=4;
+        double energy=0,difference=0,previous=0;
+        for(int block=0;block<200;++block) {
+            scene.freshwaterLapShare=1;
+            scene.lapping=.1+.7*smoothstep(0,80,block);
+            scene.waterPan=.6-block*.006;
+            pond.setScene(scene);pond.render(reference);
+
+            auto bank=scene;bank.freshwaterLapShare=smoothstep(100,160,block);
+            coast.setScene(bank);coast.render(coastal);
+            require(coastal==reference,"Ocean, mixed and inland banks produce the same stereo samples");
+
+            // Match the physical swell period to the pond's audible ripple interval.
+            bank.wavePeriod=scene.wavePeriod*.46*1.85;
+            bank.breakers=scene.lapping;bank.lapping*=smoothstep(80,140,block);
+            surf.setScene(bank);surf.render(breaking);
+            require(breaking==reference,"Pure surf and overlapping sources introduce no extra hit");
+            for(std::size_t i=0;i<reference.size();i+=2) {
+                const double sample=reference[i],delta=sample-previous;
+                previous=sample;energy+=sample*sample;difference+=delta*delta;
             }
-            const double loudest=*std::max_element(windows.begin(),windows.end());
-            bool inWave=false;
-            for(double rms:windows) {
-                if(!inWave && rms>.25*loudest) {++result.crests;inWave=true;}
-                if(rms<.08*loudest) inWave=false;
-            }
-            return result;
-        };
-        const auto sea=measure(0),pond=measure(1);
-        require(pond.energy>sea.energy*.04 && pond.energy<sea.energy*.22 && pond.peak<sea.peak*.6,
-                "Freshwater stays audible with a quieter wash and subdued peaks");
-        require(pond.difference/pond.energy<.7*sea.difference/sea.energy,
-                "Less high-frequency energy even after matching levels");
-        require(pond.crests>=3 && pond.crests*1.4<sea.crests,"Longer quiet intervals between pond ripples");
+        }
+        require(energy>1e9 && difference/energy<.31,"The common voice remains audible and softly filtered");
     });
     test("sound","Thunder references the same world strike as the lightning renderer",[] {
         World w;GlobalWeather catalog(w);const auto p=catalog.observation(StormKind::Thunderstorm);Simulation sim(w,p,0);Explorer e(w);e.teleport(w,p,&sim.water);

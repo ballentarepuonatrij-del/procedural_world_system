@@ -1,10 +1,16 @@
-# Скачать PlanetLab 0.35.1
+# Скачать PlanetLab 0.35.2
 
-- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.1-win64.zip)
-- [Исходный код и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.1-source.zip)
+- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.2-win64.zip)
+- [Исходный код и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.2-source.zip)
 - [Контрольные суммы SHA-256](SHA256SUMS.txt)
 
+В этой версии на морских берегах слышен мягкий плеск пруда. Нажмите **O**, чтобы выйти к морю. В записи 0:00–0:10 — обычный морской берег при ветре 7 м/с, 0:10–0:20 — берег у обрыва при 28 м/с. [Послушать версию 0.35.2 (WAV, 20 секунд)](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/audio/shoreline-0.35.2.wav)
+
 Для сборки распакуйте архив исходников целиком. Импортируйте `.vsconfig` в Visual Studio Installer, откройте `PlanetLab-source/PlanetLab.sln`, выберите **Release | x64** и нажмите **F5**.
+
+## Плеск у пруда 0.35.1
+
+[Windows x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.1-win64.zip) · [Исходники и решение Visual Studio](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.1-source.zip)
 
 Обе конфигурации x64, Debug и Release, собраны из этого архива на Windows с MSVC v145. В каждой запущены консольная выборка и 17 проверок звука. [Журнал сборки в Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/actions/runs/46496658178)
 

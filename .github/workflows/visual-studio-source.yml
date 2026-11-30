@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'releases/*-source.zip'
+      - 'releases/*-win64.zip'
       - '.github/workflows/visual-studio-source.yml'
   workflow_dispatch:
 
@@ -21,7 +22,7 @@ jobs:
     env:
       CONFIGURATION: ${{ matrix.configuration }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Extract the published source ZIP

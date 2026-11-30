@@ -6,6 +6,8 @@
 
 Для сборки распакуйте архив исходников целиком. Импортируйте `.vsconfig` в Visual Studio Installer, откройте `PlanetLab-source/PlanetLab.sln`, выберите **Release | x64** и нажмите **F5**.
 
+Обе конфигурации x64, Debug и Release, собраны из этого архива на Windows с MSVC v145. В каждой запущены консольная выборка и 17 проверок звука. [Журнал сборки в Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/actions/runs/46496658178)
+
 В 0.35.1 плеск у пресного берега стал тише и мягче. Чтобы послушать его в симуляторе, запустите `PlanetLab.exe --seed 42 --landmark pond --wind-m-s 7`. В записи первые десять секунд взяты из демонстрации 0.35.0, а с 0:10 звучит обновлённый пруд с той же точки и при той же громкости. [Сравнить две версии (WAV, 20 секунд)](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/audio/pond-comparison-0.35.1.wav)
 
 ## Ветер, ручьи и прибой 0.35.0

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{413459C4-FEB5-5F80-B3CC-F49D2E58D367}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>PlanetLab</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="PlanetLab.Common.props" />
+  </ImportGroup>
+  <PropertyGroup>
+    <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>UNICODE;_UNICODE;WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <AdditionalDependencies>opengl32.lib;gdi32.lib;user32.lib;shell32.lib;winmm.lib;comctl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\renderer.cpp" />
+    <ClCompile Include="..\src\win32_audio.cpp" />
+    <ClCompile Include="..\src\win32_dialogs.cpp" />
+    <ClCompile Include="..\src\win32_explorer.cpp" />
+    <ClCompile Include="..\src\win32_foliage.cpp" />
+    <ClCompile Include="..\src\win32_grass.cpp" />
+    <ClCompile Include="..\src\win32_main.cpp" />
+    <ClCompile Include="..\src\win32_materials.cpp" />
+    <ClCompile Include="..\src\win32_tone.cpp" />
+    <ClCompile Include="..\src\win32_water.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\include\planet\renderer.hpp" />
+    <ClInclude Include="..\include\planet\win32_audio.hpp" />
+    <ClInclude Include="..\include\planet\win32_dialogs.hpp" />
+    <ClInclude Include="..\include\planet\win32_explorer.hpp" />
+    <ClInclude Include="..\include\planet\win32_foliage.hpp" />
+    <ClInclude Include="..\include\planet\win32_grass.hpp" />
+    <ClInclude Include="..\include\planet\win32_materials.hpp" />
+    <ClInclude Include="..\include\planet\win32_tone.hpp" />
+    <ClInclude Include="..\include\planet\win32_water.hpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="planet_core.vcxproj">
+      <Project>{9D2CD48E-1A4B-5922-8E05-092B41E8AEE4}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

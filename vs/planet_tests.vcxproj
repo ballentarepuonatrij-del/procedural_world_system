@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{B240916B-7C1E-5BE2-BE3D-C7F3A6E3B7AB}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>planet_tests</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="PlanetLab.Common.props" />
+  </ImportGroup>
+  <ItemDefinitionGroup>
+    <Link>
+      <SubSystem>Console</SubSystem>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\tests\core_tests.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\tests\biome_tests.hpp" />
+    <ClInclude Include="..\tests\caustic_tests.hpp" />
+    <ClInclude Include="..\tests\distant_tests.hpp" />
+    <ClInclude Include="..\tests\explorer_body_tests.hpp" />
+    <ClInclude Include="..\tests\fauna_tests.hpp" />
+    <ClInclude Include="..\tests\foliage_tests.hpp" />
+    <ClInclude Include="..\tests\geology_tests.hpp" />
+    <ClInclude Include="..\tests\grass_tests.hpp" />
+    <ClInclude Include="..\tests\ice_tests.hpp" />
+    <ClInclude Include="..\tests\landscape_tests.hpp" />
+    <ClInclude Include="..\tests\material_tests.hpp" />
+    <ClInclude Include="..\tests\phenomena_tests.hpp" />
+    <ClInclude Include="..\tests\snow_tests.hpp" />
+    <ClInclude Include="..\tests\state_tests.hpp" />
+    <ClInclude Include="..\tests\water_view_tests.hpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="planet_core.vcxproj">
+      <Project>{9D2CD48E-1A4B-5922-8E05-092B41E8AEE4}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

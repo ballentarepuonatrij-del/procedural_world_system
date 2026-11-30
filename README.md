@@ -403,9 +403,21 @@ planet_cli.exe --seed 42 --sample 30 45 --sky-scene moonless
 
 ## Сборка в Visual Studio 2026
 
-В Visual Studio Installer установите **«Разработка классических приложений на C++»**, **MSVC v145**, **Windows 10 SDK или Windows 11 SDK**, **CMake tools for Windows**. Нужен CMake **4.2 или новее** для генератора `Visual Studio 18 2026`.
+1. Распакуйте весь архив исходников. Откройте папку `PlanetLab-source`, в которой лежат `PlanetLab.sln` и `.vsconfig`.
+2. Установите Visual Studio 2026 с компонентами из `.vsconfig`. В Visual Studio Installer выберите **Дополнительно → Импорт конфигурации**. Файл выбирает рабочую нагрузку **«Разработка классических приложений на C++»**, компилятор MSVC x64 и Windows SDK.
+3. Откройте **PlanetLab.sln** двойным щелчком. На панели выберите **Release | x64** для игры или **Debug | x64** для отладки. Нажмите **F5**, чтобы собрать и запустить симулятор. Если Visual Studio попросит выбрать запускаемый проект, укажите **PlanetLab**.
 
-Из Developer PowerShell в корне репозитория:
+**Ctrl+Shift+B** собирает всё решение, включая консольную утилиту и тесты. Файлы появятся в `build\msvc\x64\Release\` или `build\msvc\x64\Debug\`. Те же действия доступны из Developer PowerShell в папке решения.
+
+```powershell
+msbuild .\PlanetLab.sln /m /p:Configuration=Release /p:Platform=x64
+.\build\msvc\x64\Release\planet_tests.exe sound
+.\build\msvc\x64\Release\PlanetLab.exe
+```
+
+### Сборка через CMake
+
+Для этого варианта установите **CMake tools for Windows** и используйте CMake **4.2 или новее**. Из Developer PowerShell в папке с `CMakePresets.json` выполните следующие команды.
 
 ```powershell
 cmake --preset vs2026
@@ -414,15 +426,17 @@ ctest --preset vs2026-release
 .\build\vs2026\Release\PlanetLab.exe
 ```
 
-Можно открыть созданное решение `build/vs2026/PlanetLab.sln` или `.slnx` в Visual Studio, выбрать `PlanetLab` стартовым проектом и конфигурацию `Release | x64`. Формат решения зависит от версии CMake/Visual Studio. SDK выбирается генератором из установленных совместимых SDK. Приложение не использует UWP/WinUI.
-
-Установка переносимой сборки в отдельную папку:
+Чтобы поместить переносимую сборку CMake в отдельную папку, выполните команду ниже.
 
 ```powershell
 cmake --install build/vs2026 --config Release --prefix out/PlanetLab
 ```
 
 Для запуска достаточно `PlanetLab.exe` и стандартных системных DLL Windows. CRT подключается статически. Размер 50 МБ относится к поставляемому приложению, а не к Visual Studio, SDK, отладочным символам или памяти процесса.
+
+### Архив исходников для выпуска
+
+После коммита исходников запустите из корня репозитория `python tools/package_source.py` (в Windows также подойдёт `py -3 tools/package_source.py`). Скрипт берёт версию и файлы из коммита `HEAD`, проверяет ссылки проектов и наличие исходников в решении, записывает `releases/PlanetLab-<версия>-source.zip` и обновляет его запись в `releases/SHA256SUMS.txt`. Публикуйте этот ZIP вместе со сборкой Windows. При добавлении нового файла C++ включайте его в соответствующие цели CMake и Visual Studio.
 
 ## Управление
 

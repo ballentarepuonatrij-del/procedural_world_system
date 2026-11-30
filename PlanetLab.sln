@@ -1,0 +1,36 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 18
+VisualStudioVersion = 18.0.0.0
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "PlanetLab", "vs\PlanetLab.vcxproj", "{413459C4-FEB5-5F80-B3CC-F49D2E58D367}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "planet_core", "vs\planet_core.vcxproj", "{9D2CD48E-1A4B-5922-8E05-092B41E8AEE4}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "planet_cli", "vs\planet_cli.vcxproj", "{DEB9EB81-D14D-5F82-BF74-5AED2265AF3F}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "planet_tests", "vs\planet_tests.vcxproj", "{B240916B-7C1E-5BE2-BE3D-C7F3A6E3B7AB}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{413459C4-FEB5-5F80-B3CC-F49D2E58D367}.Debug|x64.ActiveCfg = Debug|x64
+		{413459C4-FEB5-5F80-B3CC-F49D2E58D367}.Debug|x64.Build.0 = Debug|x64
+		{413459C4-FEB5-5F80-B3CC-F49D2E58D367}.Release|x64.ActiveCfg = Release|x64
+		{413459C4-FEB5-5F80-B3CC-F49D2E58D367}.Release|x64.Build.0 = Release|x64
+		{9D2CD48E-1A4B-5922-8E05-092B41E8AEE4}.Debug|x64.ActiveCfg = Debug|x64
+		{9D2CD48E-1A4B-5922-8E05-092B41E8AEE4}.Debug|x64.Build.0 = Debug|x64
+		{9D2CD48E-1A4B-5922-8E05-092B41E8AEE4}.Release|x64.ActiveCfg = Release|x64
+		{9D2CD48E-1A4B-5922-8E05-092B41E8AEE4}.Release|x64.Build.0 = Release|x64
+		{DEB9EB81-D14D-5F82-BF74-5AED2265AF3F}.Debug|x64.ActiveCfg = Debug|x64
+		{DEB9EB81-D14D-5F82-BF74-5AED2265AF3F}.Debug|x64.Build.0 = Debug|x64
+		{DEB9EB81-D14D-5F82-BF74-5AED2265AF3F}.Release|x64.ActiveCfg = Release|x64
+		{DEB9EB81-D14D-5F82-BF74-5AED2265AF3F}.Release|x64.Build.0 = Release|x64
+		{B240916B-7C1E-5BE2-BE3D-C7F3A6E3B7AB}.Debug|x64.ActiveCfg = Debug|x64
+		{B240916B-7C1E-5BE2-BE3D-C7F3A6E3B7AB}.Debug|x64.Build.0 = Debug|x64
+		{B240916B-7C1E-5BE2-BE3D-C7F3A6E3B7AB}.Release|x64.ActiveCfg = Release|x64
+		{B240916B-7C1E-5BE2-BE3D-C7F3A6E3B7AB}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+EndGlobal

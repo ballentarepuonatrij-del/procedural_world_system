@@ -20,6 +20,7 @@ struct SoundScene {
     std::vector<AcousticStrike> strikes;
     double stream=0,streamSize=0,streamPan=0,lapping=0,breakers=0;
     double wavePeriod=4;
+    double freshwaterLapShare=0; // fraction of lapping from an inland shoreline
 };
 // Sound levels are perceptual controls, not calibrated sound-pressure levels.
 SoundScene soundScene(const World& world,const Simulation& simulation,const Explorer& explorer,
@@ -74,7 +75,7 @@ private:
         std::array<Bubble,6> bubbles{};
         std::uint32_t bubbleRng=1,excitationRng=1;
         double nextBubble=0,gustLevel=0,howlLevel=0,howlFrequency=0,highFrequency=0;
-        double lapFront=0,lapWash=0,rippleFrequency=0,crest=0,impact=0,backwash=0;
+        double lapFront=0,lapWash=0,freshwaterWash=0,rippleFrequency=0,crest=0,impact=0,backwash=0;
     };
     struct Voice { bool active=false;std::uint64_t delay=0,age=0,duration=0;double amplitude=0,pan=0,cutoff=0,low=0,rumble=0;std::uint32_t rng=1;Vec3 source{}; };
     void reset(std::uint64_t seed);
@@ -90,7 +91,7 @@ private:
     std::size_t nextSeen_=0,seenCount_=0;
     std::array<std::uint32_t,2> rng_{};
     double volume_=0,wind_=0,rain_=0,water_=0,rustle_=0,under_=0,shelter_=0;
-    double stream_=0,lapping_=0,breakers_=0;
+    double stream_=0,coastalLapping_=0,freshwaterLapping_=0,breakers_=0;
     std::uint64_t samples_=0,thunderCount_=0;
     bool initialized_=false;
 };

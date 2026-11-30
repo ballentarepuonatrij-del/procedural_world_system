@@ -1,8 +1,14 @@
-# Скачать PlanetLab 0.35.0
+# Скачать PlanetLab 0.35.1
 
-- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.0-win64.zip)
-- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.0-source.zip)
+- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.1-win64.zip)
+- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.1-source.zip)
 - [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+В 0.35.1 плеск у пресного берега стал тише и мягче. Чтобы послушать его в симуляторе, запустите `PlanetLab.exe --seed 42 --landmark pond --wind-m-s 7`. В записи первые десять секунд взяты из демонстрации 0.35.0, а с 0:10 звучит обновлённый пруд с той же точки и при той же громкости. [Сравнить две версии (WAV, 20 секунд)](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/audio/pond-comparison-0.35.1.wav)
+
+## Ветер, ручьи и прибой 0.35.0
+
+[Windows x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.0-win64.zip) · [Исходники](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.0-source.zip)
 
 Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. Нажмите **F7**, чтобы посетить реку или ручей. Подойдите к кромке воды и повернитесь боком к руслу. Для сравнения тихого плеска с прибоем посетите пруд с помощью **F4**, затем переместитесь на морской берег клавишей **O**.
 

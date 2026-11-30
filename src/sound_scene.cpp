@@ -93,8 +93,9 @@ void SoundSceneSampler::waterSources(SoundScene& s,const World& world,const Simu
         sourceGain(std::abs(altitude-local.waterLevel),300);
     s.water=std::max(openSea,.5*oceanShore)*clamp(height/3.,0.,1.);
     s.breakers=oceanShore*smoothstep(.12,1.45,height);
-    s.lapping=std::max(lakeShore,oceanShore*(1-.55*smoothstep(.25,1.2,height)))*
-        std::sqrt(clamp(height/.18,0.,1.));
+    const double coastalLap=oceanShore*(1-.55*smoothstep(.25,1.2,height));
+    s.lapping=std::max(lakeShore,coastalLap)*std::sqrt(clamp(height/.18,0.,1.));
+    if(lakeShore>0) s.freshwaterLapShare=lakeShore/(lakeShore+coastalLap);
 
     if(world.modules().enabled(Module::Rivers)) {
         const auto river=world.waterNetwork()->sample(up);

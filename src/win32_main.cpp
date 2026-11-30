@@ -362,7 +362,7 @@ public:
         if(!context_ || !wglMakeCurrent(dc_,context_)) throw std::runtime_error("Cannot create OpenGL context");
         renderer_=std::make_unique<Renderer>(dc_,options_.proceduralMaterials,options_.grassShaders,options_.foliageShaders);
         audio_=std::make_unique<WavePlayer>(!options_.audioCapture.empty());
-        audio_->update(soundScene(world_,simulation_,explorer_,view_.volume,view_.paused,view_.globe));
+        audio_->update(soundSampler_.sample(world_,simulation_,explorer_,view_.volume,view_.paused,view_.globe));
         RAWINPUTDEVICE mouse{0x01,0x02,0,window_};
         if(!RegisterRawInputDevices(&mouse,1,sizeof(mouse))) throw std::runtime_error("Cannot register raw mouse input");
         ShowWindow(window_,show==SW_SHOWMAXIMIZED ? SW_SHOWNORMAL : show); UpdateWindow(window_);
@@ -414,7 +414,7 @@ public:
             const double faunaDt=world_.modules().enabled(Module::Fauna) ? modelDt : 0;
             simulation_.fauna.advance(world_,explorer_.up(),faunaDt,explorer_.altitude(),!view_.globe && !explorer_.underground());
             const auto audioStart=Clock::now();
-            auto acoustics=soundScene(world_,simulation_,explorer_,view_.volume,view_.paused,view_.globe);
+            auto acoustics=soundSampler_.sample(world_,simulation_,explorer_,view_.volume,view_.paused,view_.globe);
             if(!focused_) acoustics.audible=false;
             audio_->update(acoustics);view_.audioAvailable=audio_->available();
             const auto renderStart=Clock::now();
@@ -612,7 +612,7 @@ private:
     }
     void modalAction(const std::function<void()>& action) {
         endGlobeDrag();captureMouse(false);
-        if(audio_) audio_->update(soundScene(world_,simulation_,explorer_,view_.volume,true,view_.globe));
+        if(audio_) audio_->update(soundSampler_.sample(world_,simulation_,explorer_,view_.volume,true,view_.globe));
         try {action();}
         catch(const std::exception& error) {MessageBoxA(window_,error.what(),"PlanetLab",MB_OK|MB_ICONERROR);}
         resetFrameClock_=true;
@@ -1078,6 +1078,7 @@ private:
     HDC dc_=nullptr;
     HGLRC context_=nullptr;
     std::unique_ptr<Renderer> renderer_;
+    SoundSceneSampler soundSampler_;
     std::unique_ptr<WavePlayer> audio_;
     WindowLayout initialLayout_{0,0,960,640};
     std::chrono::steady_clock::time_point noticeUntil_{};

@@ -32,6 +32,7 @@ public:
     Vec3 forcingWind() const { return wind_; }
     bool enabled() const { return enabled_; }
     double significantHeight() const;
+    double meanWavePeriod() const; // spectral mean period in seconds, zero for a flat surface
     double seconds() const { return time_; }
     double mixedDepth() const { return mixedDepth_; }
     const std::vector<Vec3>& probes() const { return probes_; }

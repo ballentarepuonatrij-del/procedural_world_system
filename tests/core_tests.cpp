@@ -614,15 +614,16 @@ void registerTests() {
     });
     test("sound","Synthesis is deterministic and independent of output buffer partition",[] {
         SoundScene s;s.audible=true;s.wind=.8;s.rain=.6;s.water=.5;s.rustle=.4;
-        SoundSynth a,b;a.setScene(s);b.setScene(s);std::vector<std::int16_t> x(48000),y(x.size());a.render(x);
-        for(std::size_t i=0;i<y.size();) {const auto n=std::min<std::size_t>(734,y.size()-i);b.render(std::span(y).subspan(i,n));i+=n;}
+        s.stream=.7;s.streamSize=.35;s.lapping=.8;s.breakers=.9;s.streamPan=-.7;s.waterPan=.4;
+        SoundSynth a,b;a.setScene(s);b.setScene(s);std::vector<std::int16_t> x(SoundSynth::sampleRate*2*8),y(x.size());a.render(x);
+        for(std::size_t i=0;i<y.size();) {const auto n=std::min<std::size_t>(734,y.size()-i);b.setScene(s);b.render(std::span(y).subspan(i,n));i+=n;}
         require(x==y,"Exactly the same PCM for different block lengths");
         s.seed=73;SoundSynth c(s.seed);c.setScene(s);c.render(y);require(x!=y,"Seed changes procedural microstructure");
     });
     test("sound","Quiet controls produce silence and the maximum mix stays below PCM clipping",[] {
         SoundSynth synth;std::vector<std::int16_t> pcm(96000);synth.render(pcm);
         require(std::all_of(pcm.begin(),pcm.end(),[](auto n){return n==0;}),"Initial scene is silent");
-        SoundScene s;s.audible=true;s.volume=1;s.wind=s.rain=s.water=s.rustle=1;
+        SoundScene s;s.audible=true;s.volume=1;s.wind=s.rain=s.water=s.rustle=s.stream=s.lapping=s.breakers=1;
         for(unsigned i=1;i<=8;++i) s.strikes.push_back({i,0,0,2,0});
         synth.setScene(s);synth.render(pcm);int peak=0;for(auto v:pcm)peak=std::max(peak,std::abs(static_cast<int>(v)));
         require(peak>1000 && peak<29491,"Audible bounded mix with eight overlapping thunder voices");
@@ -641,6 +642,27 @@ void registerTests() {
         s.windPan=-1;SoundSynth reversed;reversed.setScene(s);reversed.render(pcm);left=right=0;
         for(std::size_t i=48000;i<pcm.size();i+=2){left+=static_cast<double>(pcm[i])*pcm[i];right+=static_cast<double>(pcm[i+1])*pcm[i+1];}
         require(left>right*1.8,"Turning changes the stereo balance");
+    });
+    test("sound","Water voices follow the bank or shore in the rendered stereo signal",[] {
+        const auto balance=[](const SoundScene& scene) {
+            SoundSynth synth;synth.setScene(scene);
+            std::array<std::int16_t,4096> pcm{};double left=0,right=0;
+            for(int block=0;block<100;++block) {
+                synth.render(pcm);
+                for(std::size_t i=0;i<pcm.size();i+=2) {
+                    left+=static_cast<double>(pcm[i])*pcm[i];right+=static_cast<double>(pcm[i+1])*pcm[i+1];
+                }
+            }
+            return right/left;
+        };
+        for(auto source:{&SoundScene::stream,&SoundScene::lapping,&SoundScene::breakers,&SoundScene::water}) {
+            SoundScene scene;scene.audible=true;scene.*source=1;
+            const bool river=source==&SoundScene::stream;
+            scene.streamPan=river ? 1 : -1;scene.waterPan=-scene.streamPan;
+            require(balance(scene)>2,"Source on the right dominates the right channel");
+            scene.streamPan=-scene.streamPan;scene.waterPan=-scene.waterPan;
+            require(balance(scene)<.5,"Turning past the source reverses stereo energy");
+        }
     });
     test("sound","Underwater filtering reduces high frequencies beyond simple attenuation",[] {
         SoundScene s;s.audible=true;s.rain=1;s.volume=1;SoundSynth dry;dry.setScene(s);std::vector<std::int16_t> a(192000),b(a.size());dry.render(a);
@@ -676,6 +698,103 @@ void registerTests() {
         require(s.rain==0 && s.wind>0,"Cloud switch silences rain while retaining wind");
         w.modules().set(Module::Atmosphere,false);sim.advance(w,p,0);require(!soundScene(w,sim,e).audible,"No airborne ambience in vacuum");
     });
+    test("sound","A mapped stream can be heard from dry land and stays at the river when turning",[] {
+        World world;const auto site=world.waterNetwork()->find(RiverKind::Stream,world.findLand());
+        Simulation sim(world,site.bank,79*86400);Explorer listener(world);SoundSceneSampler sampler;
+        listener.teleport(world,site.bank,&sim.water);
+        require(!liquidAt(world,&sim.water,&sim.motion,site.bank).present,"Listener stands on the dry bank");
+        const auto axis=normalized(site.bank-site.center);
+        const double bearing=std::atan2(dot(-axis,east(site.bank)),dot(-axis,north(site.bank)));
+        listener.look(bearing-pi/2-listener.heading(),0);
+        const auto bank=sampler.sample(world,sim,listener);
+        require(bank.stream>.1 && bank.streamPan>.8 && bank.breakers==0,"Stream is an audible source to the right");
+        listener.look(pi,0);const auto turned=sampler.sample(world,sim,listener);
+        near(turned.streamPan,-bank.streamPan,1e-8,"Source stays in world space");
+        near(turned.stream,bank.stream,1e-10,"Turning does not change distance");
+        double previous=bank.stream;
+        for(double distance:{16.,30.,120.}) {
+            listener.teleport(world,normalized(site.center+axis*((.5*site.width+distance)/world.config().radius)),&sim.water);
+            const double level=sampler.sample(world,sim,listener).stream;
+            require(level<previous,"Stream fades with horizontal and vertical separation");previous=level;
+        }
+        near(previous,0,0,"Far inland is quiet");
+        listener.teleport(world,site.bank,&sim.water);
+        world.modules().set(Module::Rivers,false);
+        near(sampler.sample(world,sim,listener).stream,0,0,"Disabling the source removes river sound on the bank");
+
+        // This freshwater channel cuts below sea level while its banks are inland.
+        world.modules().set(Module::Rivers,true);
+        const auto lowBank=direction(radians(15.0498981905),radians(-74.3367170706));
+        Simulation estuary(world,lowBank,79*86400,28.);
+        listener.teleport(world,lowBank,&estuary.water);
+        const auto lowRiver=sampler.sample(world,estuary,listener);
+        require(lowRiver.stream>.5 && lowRiver.breakers==0 && lowRiver.lapping==0,
+                "Sub-sea riverbed does not create a false ocean shore");
+    });
+    test("sound","The shore distinguishes a calm pond, a frozen pond and breaking ocean waves",[] {
+        World world;const auto place=world.findLandmark(Landform::Pond,world.findLand());
+        Explorer listener(world);SoundSceneSampler sampler;Simulation calm(world,place.position,79*86400,0.);
+        listener.teleport(world,place.position,&calm.water);
+        near(sampler.sample(world,calm,listener).lapping,0,0,"Flat pond has no wind-driven lapping");
+        Simulation pond(world,place.position,79*86400,7.);
+        const auto open=sampler.sample(world,pond,listener);
+        require(open.lapping>.15 && open.breakers==0 && open.stream==0,"Only small laps reach the dry pond shore");
+        pond.water.setIceExperiment(IceExperiment::Freeze);
+        pond.water.previewIce(world,pond.weather,48*3600);
+        require(sampler.sample(world,pond,listener).lapping<open.lapping*.05,"Ice at the source quiets the same shore without moving");
+        world.modules().set(Module::InlandWaters,false);
+        near(sampler.sample(world,pond,listener).lapping,0,0,"Toggling lake geometry invalidates its shoreline");
+        world.modules().set(Module::InlandWaters,true);
+        const auto coast=world.findLandmark(Landform::Cliff,world.findLand());
+        Simulation sea(world,coast.position,79*86400,28.);
+        listener.teleport(world,coast.position,&sea.water);
+        const auto surf=sampler.sample(world,sea,listener);
+        require(surf.breakers>.45 && surf.wavePeriod>2 && surf.lapping>0,"Exposed coast has swell, impact and wash");
+        listener.look(pi,0);
+        near(sampler.sample(world,sea,listener).waterPan,-surf.waterPan,1e-8,"Turning reverses the shore bearing");
+        const auto offshore=world.findCoast().lookToward;
+        sea.advance(world,offshore,0);listener.teleport(world,offshore,&sea.water);
+        const auto deep=sampler.sample(world,sea,listener);
+        require(deep.water>0 && deep.breakers==0 && deep.lapping==0,"Offshore wind sea has no distant shore impacts");
+        world.modules().set(Module::WaterMotion,false);
+        const auto off=sampler.sample(world,sea,listener);
+        require(off.water==0 && off.lapping==0 && off.stream==0 && off.breakers==0,"Disabling water motion silences all water voices");
+    });
+    test("sound","Gusts, continuous flow, small laps and breakers have different audible envelopes",[] {
+        // 50 ms stereo RMS windows are long enough to ignore individual noise samples.
+        const auto levels=[](const SoundScene& scene) {
+            SoundSynth synth;synth.setScene(scene);std::vector<double> energy;
+            std::array<std::int16_t,4800> pcm{};
+            for(int i=0;i<320;++i) {
+                synth.render(pcm);double sum=0;for(auto v:pcm) sum+=static_cast<double>(v)*v;
+                if(i>=10) energy.push_back(std::sqrt(sum/pcm.size()));
+            }
+            return energy;
+        };
+        const auto quantile=[](std::vector<double> v,double p) {
+            std::sort(v.begin(),v.end());return v[static_cast<std::size_t>(static_cast<double>(v.size()-1)*p)];
+        };
+        SoundScene s;s.audible=true;s.volume=1;s.wind=.85;
+        const auto gust=levels(s);
+        require(quantile(gust,.9)>2.4*quantile(gust,.1),"Gusts swell and subside over real seconds");
+        s.wind=0;s.stream=.8;const auto stream=levels(s);
+        require(quantile(stream,.1)>400 && quantile(stream,.9)<2*quantile(stream,.1),"A brook sustains flow between bubbles");
+        s.stream=0;s.lapping=1;const auto lap=levels(s);
+        require(quantile(lap,.85)>600 && quantile(lap,.15)<10,"Laps are short and separated");
+        s.lapping=0;s.breakers=1;s.wavePeriod=2.5;
+        const auto countCrests=[](const auto& v) {
+            const double high=*std::max_element(v.begin(),v.end())*.46;
+            unsigned events=0;bool inWave=false;
+            for(double x:v) {
+                if(!inWave && x>high) {++events;inWave=true;}
+                if(x<high*.22) inWave=false;
+            }
+            return events;
+        };
+        const auto shortSea=levels(s);s.wavePeriod=6.5;const auto swell=levels(s);
+        require(countCrests(shortSea)>=countCrests(swell)+2,"The measured wave period controls the time between breakers");
+        require(quantile(swell,.95)>quantile(lap,.95)*1.3,"Surf carries a stronger crest than soft lapping");
+    });
     test("sound","Thunder references the same world strike as the lightning renderer",[] {
         World w;GlobalWeather catalog(w);const auto p=catalog.observation(StormKind::Thunderstorm);Simulation sim(w,p,0);Explorer e(w);e.teleport(w,p,&sim.water);
         const auto s=soundScene(w,sim,e);require(!s.strikes.empty(),"Local convective strike is audible");
@@ -696,6 +815,13 @@ void registerTests() {
         SoundSynth synth;SoundScene s;
         for(double volume:{-1.,2.,std::numeric_limits<double>::quiet_NaN()}) {
             s.volume=volume;bool rejected=false;try{synth.setScene(s);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"Invalid volume rejected");
+        }
+        s={};
+        for(auto field:{&SoundScene::stream,&SoundScene::streamSize,&SoundScene::lapping,&SoundScene::breakers,
+                        &SoundScene::streamPan,&SoundScene::wavePeriod}) {
+            auto invalid=s;invalid.*field=std::numeric_limits<double>::quiet_NaN();
+            bool rejected=false;try{synth.setScene(invalid);}catch(const std::invalid_argument&){rejected=true;}
+            require(rejected,"Nonfinite ambient controls are rejected before filter updates");
         }
         std::array<std::int16_t,3> broken{};bool rejected=false;try{synth.render(broken);}catch(const std::invalid_argument&){rejected=true;}
         require(rejected,"Incomplete stereo frame rejected");

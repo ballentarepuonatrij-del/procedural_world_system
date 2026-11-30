@@ -1,8 +1,16 @@
-# Скачать PlanetLab 0.34.0
+# Скачать PlanetLab 0.35.0
 
-- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.34.0-win64.zip)
-- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.34.0-source.zip)
+- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.0-win64.zip)
+- [Исходники C++20 для Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.0-source.zip)
 - [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. Нажмите **F7**, чтобы посетить реку или ручей. Подойдите к кромке воды и повернитесь боком к руслу. Для сравнения тихого плеска с прибоем посетите пруд с помощью **F4**, затем переместитесь на морской берег клавишей **O**.
+
+В стереозаписи каждая сцена длится десять секунд. Сначала слышны порывы и завывание, с 0:10 журчит ручей, с 0:20 плещется пруд, с 0:30 волны ударяют о берег под обрывом. [Запись из симулятора (WAV, 40 секунд)](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/audio/wind-and-water-0.35.0.wav)
+
+## Снег и плавание 0.34.0
+
+[Windows x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.34.0-win64.zip) · [Исходники](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.34.0-source.zip)
 
 Распакуйте архив и запустите `PlanetLab/PlanetLab.exe`. Зайдите в глубокую воду, посмотрите вниз и отпустите клавиши. Руки будут плавно разводить воду, а ноги поочерёдно двигаться под корпусом. Удерживайте **W** для кроля и **Shift + W** для ускорения.
 

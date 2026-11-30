@@ -11,70 +11,29 @@ double thunderDelay(double distance,double t) {
     if(!std::isfinite(distance) || distance<0) throw std::invalid_argument("Invalid acoustic distance");
     return distance/speedOfSound(t);
 }
-SoundScene soundScene(const World& world,const Simulation& simulation,const Explorer& explorer,double volume,bool paused,bool globe) {
-    SoundScene s;s.seed=world.config().seed;s.listener=explorer.up()*(world.config().radius+explorer.altitude());s.right=explorer.right();
-    s.volume=volume;s.underwater=explorer.underwater();s.sheltered=explorer.underground();
-    s.audible=world.modules().enabled(Module::Sound) && !paused && !globe &&
-        (world.modules().enabled(Module::Atmosphere) || s.underwater);
-    if(!s.audible) return s;
-    s.thunderEnabled=simulation.global.enabled() && simulation.global.cloudsEnabled();
-    const auto air=simulation.weather.sample(explorer.up());const auto climate=world.sample(explorer.up(),simulation.weather.seconds());
-    s.temperature=std::isfinite(climate.temperature) ? clamp(climate.temperature,180.0,340.0) : 288.15;
-    const auto snow=simulation.water.snow.atmosphere(world,simulation.weather,explorer.up(),world.surface(explorer.up()));
-    const auto wind=simulation.water.snow.enabled() && simulation.water.snow.experiment()!=SnowExperiment::Natural ?
-        east(explorer.up())*snow.forcing.wind.east+north(explorer.up())*snow.forcing.wind.north : air.velocity*.7;
-    const double speed=length(wind);
-    s.wind=clamp(speed/45,0.0,1.0);s.windPan=speed>0 ? clamp(-dot(wind,explorer.right())/speed,-1.0,1.0) : 0;
-    s.rain=clamp(std::sqrt((air.rainRate*3600*(1-snow.fraction)+simulation.rainExperiment())/80),0.0,1.0);
-    if(world.modules().enabled(Module::SurfaceDetail) && world.modules().enabled(Module::Biomes) && !climate.ocean) {
-        const double vegetation=forestBiome(climate.biome) ? 1 :
-            (climate.biome==Biome::Grassland ? .3 : (climate.biome==Biome::Tundra ? .05 : 0));
-        s.rustle=vegetation*clamp(speed/14,0.0,1.0);
-    }
-    const auto liquid=liquidAt(world,&simulation.water,&simulation.motion,explorer.up());
-    double proximity=liquid.ocean ? 1 : 0;
-    if(world.modules().enabled(Module::Ocean) && !liquid.ocean && !s.sheltered) {
-        for(int i=0;i<8;++i) {
-            const auto toward=east(explorer.up())*std::cos(tau*i/8)+north(explorer.up())*std::sin(tau*i/8);
-            for(double distance:{20.,60.,150.}) if(world.elevation(normalized(explorer.up()+toward*(distance/world.config().radius)))<world.config().seaLevel) {
-                const double weight=std::exp(-distance/70);
-                if(weight>proximity) {proximity=weight;s.waterPan=dot(toward,explorer.right());}break;
-            }
-        }
-    }
-    if(world.modules().enabled(Module::WaterMotion)) s.water=proximity*clamp(simulation.motion.significantHeight()/3,0.0,1.0);
-    if(!s.underwater) s.water*=std::exp(-std::max(0.0,explorer.altitude()-world.surface(explorer.up()))/100);
-    if(liquid.present && liquid.depth>.01) s.water=clamp(s.water+length(liquid.current)*.35,0.0,1.0);
-    if(s.sheltered) {s.rain=0;s.rustle=0;}
-    if(!s.underwater && world.modules().enabled(Module::Atmosphere)) {
-        for(const auto& strike:simulation.global.lightning()) {
-            if(length(strike.direction-explorer.up())*world.config().radius>21000) continue;
-            const auto source=strike.direction*(world.config().radius+world.surface(strike.direction));
-            const double distance=length(source-s.listener);
-            if(distance>20000) continue;
-            const auto toward=normalized(source-s.listener);
-            s.strikes.push_back({hash64(strike.id^hash64(strike.cycle)^hash64(strike.generation+51)),distance,
-                clamp(dot(toward,explorer.right()),-1.0,1.0),strike.strength,simulation.global.effectsTime()-strike.time,source});
-        }
-    }
-    return s;
-}
 SoundSynth::SoundSynth(std::uint64_t seed) {reset(seed);}
 void SoundSynth::reset(std::uint64_t seed) {
     scene_={};scene_.seed=seed;filters_={};voices_={};seen_={};nextSeen_=seenCount_=0;
     rng_={static_cast<std::uint32_t>(hash64(seed+91237))|1U,static_cast<std::uint32_t>(hash64(seed+15279))|1U};
-    volume_=wind_=rain_=water_=rustle_=under_=shelter_=gust_=phase_=0;samples_=0;thunderCount_=0;initialized_=false;
+    const auto state=[&](unsigned salt) { return static_cast<std::uint32_t>(hash64(seed+salt))|1U; };
+    ambience_={};
+    ambience_.gust.rng=state(3107);ambience_.lap.rng=state(7611);ambience_.breaker.rng=state(11791);
+    ambience_.bubbleRng=state(5303);ambience_.excitationRng=state(9509);
+    volume_=wind_=rain_=water_=rustle_=under_=shelter_=stream_=lapping_=breakers_=0;
+    samples_=0;thunderCount_=0;initialized_=false;
 }
 double SoundSynth::noise(std::uint32_t& state) {
     state^=state<<13;state^=state>>17;state^=state<<5;
     return static_cast<double>(state)/2147483648.0-1;
 }
 void SoundSynth::setScene(const SoundScene& scene) {
-    for(double x:{scene.volume,scene.wind,scene.rain,scene.water,scene.rustle})
+    for(double x:{scene.volume,scene.wind,scene.rain,scene.water,scene.rustle,scene.stream,scene.streamSize,scene.lapping,scene.breakers})
         if(!std::isfinite(x) || x<0 || x>1) throw std::invalid_argument("Acoustic levels must be 0..1");
-    for(double x:{scene.windPan,scene.waterPan}) if(!std::isfinite(x) || std::abs(x)>1) throw std::invalid_argument("Invalid acoustic pan");
+    for(double x:{scene.windPan,scene.waterPan,scene.streamPan}) if(!std::isfinite(x) || std::abs(x)>1) throw std::invalid_argument("Invalid acoustic pan");
     if(!std::isfinite(length(scene.listener)) || !std::isfinite(length(scene.right)) || std::abs(length(scene.right)-1)>1e-6 || scene.strikes.size()>16)
         throw std::invalid_argument("Invalid acoustic scene");
+    if(!std::isfinite(scene.wavePeriod) || scene.wavePeriod<1 || scene.wavePeriod>16)
+        throw std::invalid_argument("Acoustic wave period must be 1..16 seconds");
     (void)speedOfSound(scene.temperature);
     for(const auto& s:scene.strikes) if(!std::isfinite(s.distance) || s.distance<0 || s.distance>20000 || !std::isfinite(s.age) || s.age<0 ||
        !std::isfinite(s.pan) || std::abs(s.pan)>1 || !std::isfinite(s.strength) || s.strength<0 || s.strength>2 || !std::isfinite(length(s.source)))
@@ -102,15 +61,76 @@ void SoundSynth::setScene(const SoundScene& scene) {
     }
 }
 std::size_t SoundSynth::activeThunder() const {return static_cast<std::size_t>(std::count_if(voices_.begin(),voices_.end(),[](const Voice& v){return v.active;}));}
+double SoundSynth::Resonator::filter(double input,double frequency,double damping) {
+    low+=frequency*band;
+    band+=frequency*(input-low-damping*band);
+    return band;
+}
+double SoundSynth::Cycle::advance(double seconds,double typicalPeriod) {
+    if(age>=period) {
+        age-=period;
+        period=typicalPeriod*(1+.36*noise(rng));
+        strength=.77+.23*noise(rng);
+    }
+    const double phase=age/period;
+    age+=seconds;
+    return phase;
+}
+void SoundSynth::updateAmbience() {
+    constexpr double dt=static_cast<double>(controlFrames)/sampleRate;
+    auto& a=ambience_;
+    const double gust=a.gust.advance(dt,6.7-2.7*wind_);
+    a.gustLevel=a.gust.strength*smoothstep(.015,.36,gust)*(1-smoothstep(.38,.94,gust));
+    const double pitch=118+235*wind_+113*a.gustLevel+16*std::sin(tau*gust);
+    a.howlFrequency=2*std::sin(pi*pitch/sampleRate);
+    a.highFrequency=2*std::sin(pi*pitch*(1.51+.19*a.gust.strength)/sampleRate);
+    a.howlLevel=smoothstep(.13,.55,wind_)*(.14+.86*a.gustLevel);
+
+    const double lap=a.lap.advance(dt,clamp(scene_.wavePeriod*.46,.8,2.4));
+    a.lapFront=a.lap.strength*smoothstep(.035,.095,lap)*(1-smoothstep(.11,.24,lap));
+    a.lapWash=a.lap.strength*smoothstep(.08,.23,lap)*(1-smoothstep(.25,.69,lap));
+    a.rippleFrequency=2*std::sin(pi*(350+300*a.lap.strength+280*a.lapFront)/sampleRate);
+    const double wave=a.breaker.advance(dt,std::max(2.3,scene_.wavePeriod));
+    a.crest=a.breaker.strength*smoothstep(.015,.27,wave)*(1-smoothstep(.31,.53,wave));
+    a.impact=a.breaker.strength*smoothstep(.255,.283,wave)*(1-smoothstep(.30,.42,wave));
+    a.backwash=a.breaker.strength*smoothstep(.27,.40,wave)*(1-smoothstep(.44,.94,wave));
+
+    // Short damped resonances overlap in a brook. Wider channels favour lower,
+    // less prominent bubbles over a stronger continuous rush.
+    a.nextBubble-=dt;
+    if(a.nextBubble>0 || stream_<.004) return;
+    const double size=scene_.streamSize;
+    a.nextBubble=(1+.63*noise(a.bubbleRng))/(17+16*stream_);
+    auto slot=std::find_if(a.bubbles.begin(),a.bubbles.end(),[](const Bubble& b){return b.remaining==0;});
+    if(slot==a.bubbles.end()) return;
+    const double hz=(1100+770*noise(a.bubbleRng))*(1-.43*size);
+    const double angle=tau*hz/sampleRate;
+    const double decaySeconds=(.012+.006*noise(a.bubbleRng))*std::sqrt(1000/hz);
+    const double decay=std::exp(-1/(decaySeconds*sampleRate));
+    const double amplitude=(.16+.085*noise(a.bubbleRng))*(1-.52*size);
+    *slot={amplitude*std::sin(angle),0,2*decay*std::cos(angle),decay*decay,.35*noise(a.bubbleRng),
+           static_cast<unsigned>(6*decaySeconds*sampleRate)};
+}
+std::array<double,2> SoundSynth::renderBubbles() {
+    std::array<double,2> water{};
+    for(auto& b:ambience_.bubbles) if(b.remaining) {
+        water[0]+=b.last*(1-b.pan);water[1]+=b.last*(1+b.pan);
+        const double next=b.feedback*b.last-b.decaySquared*b.older;
+        b.older=b.last;b.last=next;--b.remaining;
+    }
+    return water;
+}
 void SoundSynth::render(std::span<std::int16_t> pcm) {
     if(pcm.size()%channels) throw std::invalid_argument("Audio buffer must contain stereo frames");
     constexpr double smooth=1.0/(sampleRate*.04),slow=1.0/(sampleRate*.12);
     const double target=scene_.audible ? scene_.volume : 0;
     const std::array<double,2> windPan{std::sqrt((1-scene_.windPan*.5)/2),std::sqrt((1+scene_.windPan*.5)/2)};
     const std::array<double,2> waterPan{std::sqrt((1-scene_.waterPan*.6)/2),std::sqrt((1+scene_.waterPan*.6)/2)};
+    const std::array<double,2> streamPan{std::sqrt((1-scene_.streamPan*.78)/2),std::sqrt((1+scene_.streamPan*.78)/2)};
     for(std::size_t frame=0;frame<pcm.size()/channels;++frame) {
         volume_+=(target-volume_)*smooth;if(target==0 && volume_<1e-6) volume_=0;
         wind_+=(scene_.wind-wind_)*slow;rain_+=(scene_.rain-rain_)*slow;water_+=(scene_.water-water_)*slow;rustle_+=(scene_.rustle-rustle_)*slow;
+        stream_+=(scene_.stream-stream_)*slow;lapping_+=(scene_.lapping-lapping_)*slow;breakers_+=(scene_.breakers-breakers_)*slow;
         under_+=(static_cast<double>(scene_.underwater)-under_)*smooth;shelter_+=(static_cast<double>(scene_.sheltered)-shelter_)*smooth;
         std::array<double,2> thunder{};
         for(auto& v:voices_) if(v.active) {
@@ -123,20 +143,34 @@ void SoundSynth::render(std::span<std::int16_t> pcm) {
             thunder[0]+=sound*std::sqrt((1-v.pan)/2);thunder[1]+=sound*std::sqrt((1+v.pan)/2);
             if(++v.age>=v.duration) v.active=false;
         }
-        const double gustNoise=noise(rng_[0]);gust_+=(gustNoise-gust_)*.00007;
-        const double gust=clamp(.75+gust_*7,.25,1.3);
-        phase_+=tau*(85+wind_*160)/sampleRate;if(phase_>tau) phase_-=tau;
-        const double surge=.55+.35*std::sin(tau*static_cast<double>(samples_)/(sampleRate*5.7));
+        if(samples_%controlFrames==0) updateAmbience();
+        auto& a=ambience_;
+        const double excitation=noise(a.excitationRng);
+        const double howl=a.lowHowl.filter(excitation,a.howlFrequency,.058)
+                         +.48*a.highHowl.filter(excitation,a.highFrequency,.082);
+        const double gust=.42+1.05*a.gustLevel;
+        const double commonWater=noise(a.excitationRng);
+        const auto bubbles=renderBubbles();
         for(unsigned ch=0;ch<channels;++ch) {
-            auto& f=filters_[ch];const double n=noise(rng_[ch]),rainNoise=noise(rng_[ch]),seaNoise=noise(rng_[ch]);
-            f.windLow+=(n-f.windLow)*.13;f.windHigh+=(n-f.windHigh)*.006;
+            auto& f=filters_[ch];
+            const double n=noise(rng_[ch]),rainNoise=noise(rng_[ch]),seaNoise=.76*noise(rng_[ch])+.43*commonWater;
+            f.windGain+=(windPan[ch]-f.windGain)*smooth;
+            f.shoreGain+=(waterPan[ch]-f.shoreGain)*smooth;
+            f.streamGain+=(streamPan[ch]-f.streamGain)*smooth;
+            f.windLow+=(n-f.windLow)*(.064+.11*a.gustLevel);f.windHigh+=(n-f.windHigh)*.012;
             f.rainLow+=(rainNoise-f.rainLow)*.55;f.rainHigh+=(rainNoise-f.rainHigh)*.055;
-            f.seaLow+=(seaNoise-f.seaLow)*.08;f.seaHigh+=(seaNoise-f.seaHigh)*.002;
-            const double wind=((f.windLow-f.windHigh)*.58+std::sin(phase_)*.022*wind_)*wind_*gust*windPan[ch];
-            const double rain=(f.rainLow-f.rainHigh)*.27*rain_;
-            const double waves=(f.seaLow-f.seaHigh)*1.2*water_*surge*waterPan[ch];
+            f.waterBody+=(seaNoise-f.waterBody)*.017;f.waterMid+=(seaNoise-f.waterMid)*.14;f.foam+=(seaNoise-f.foam)*.43;
+            const double mid=f.waterMid-f.waterBody,foam=f.foam-f.waterMid;
+            const double ripple=f.ripple.filter(seaNoise,a.rippleFrequency,.24);
+            const double wind=((.56*f.windLow+1.2*f.windHigh)*gust+.47*howl*a.howlLevel)*wind_*f.windGain;
             const double leaves=(n-f.windLow)*.065*rustle_*gust;
-            double sound=wind+rain+waves+leaves+thunder[ch];
+            const double rain=(f.rainLow-f.rainHigh)*.27*rain_;
+            const double stream=(bubbles[ch]+(.53+.68*scene_.streamSize)*mid+.37*foam)*stream_*f.streamGain;
+            const double lap=(.45*ripple*a.lapFront+(.63*mid+.28*foam)*a.lapWash)*lapping_;
+            const double surf=(1.35*f.waterBody*a.crest+(3.4*f.waterBody+.94*mid)*a.impact
+                              +(.85*mid+.61*foam)*a.backwash)*breakers_;
+            const double sea=(.62*f.waterBody+.37*mid)*water_;
+            double sound=wind+leaves+rain+stream+(lap+surf+sea)*f.shoreGain+thunder[ch];
             f.under+=(sound-f.under)*.035;f.cave+=(sound-f.cave)*.12;
             sound=mix(sound,f.under*.32,under_);sound=mix(sound,f.cave*.12,shelter_);
             f.dc+=(sound-f.dc)*.0007;sound=(sound-f.dc)*volume_;

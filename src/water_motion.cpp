@@ -148,6 +148,14 @@ double WaterMotion::significantHeight() const {
     double variance=0; if(enabled_) for(const auto& w:waves_) variance+=w.variance;
     return 4*std::sqrt(variance);
 }
+double WaterMotion::meanWavePeriod() const {
+    double variance=0,firstMoment=0;
+    if(enabled_) for(const auto& wave:waves_) {
+        variance+=wave.variance;
+        firstMoment+=wave.variance*wave.omega;
+    }
+    return firstMoment>0 ? tau*variance/firstMoment : 0;
+}
 LiquidSample liquidAt(const World& world,const Hydrology* water,const WaterMotion* motion,Vec3 p) {
     p=normalized(p);const auto terrain=world.relief(p);LiquidSample liquid; liquid.bed=water ? water->ground(world,p,terrain.elevation) : terrain.elevation;
     if(const auto cave=world.caveSite(p);cave && cave->coastal) {

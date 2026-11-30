@@ -249,11 +249,12 @@ int main(int argc, char** argv) {
         std::uint64_t audioFrames=0,thunderEvents=0;unsigned audioPeak=0;
         if(!audioPath.empty()) {
             planet::Explorer listener(world);listener.teleport(world,location,&model->water);
+            planet::SoundSceneSampler sampler;
             planet::SoundSynth synth(config.seed);audioFrames=static_cast<std::uint64_t>(std::llround(audioSeconds*planet::SoundSynth::sampleRate));
             std::vector<std::int16_t> pcm(static_cast<std::size_t>(audioFrames*2));
             for(std::size_t offset=0;offset<pcm.size();) {
                 const auto count=std::min<std::size_t>(2048,pcm.size()-offset);
-                synth.setScene(planet::soundScene(world,*model,listener,volume));synth.render(std::span(pcm).subspan(offset,count));
+                synth.setScene(sampler.sample(world,*model,listener,volume));synth.render(std::span(pcm).subspan(offset,count));
                 model->advance(world,location,static_cast<double>(count)/(2*planet::SoundSynth::sampleRate));offset+=count;
             }
             for(const auto value:pcm) audioPeak=std::max(audioPeak,static_cast<unsigned>(std::abs(static_cast<int>(value))));

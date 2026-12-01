@@ -10,6 +10,7 @@ public:
     void initialize(bool enabled);
     void prepare(Vec3 anchor,Vec3 eastAxis,Vec3 northAxis,Vec3 hydroAnchor,double radius,double light);
     bool begin(bool river);void end();
+    bool programmable() const;
     const char* backend() const;
 private:
     struct Impl;std::unique_ptr<Impl> impl_;

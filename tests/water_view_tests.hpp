@@ -59,6 +59,95 @@ void registerWaterViewTests() {
         near(cache.points()[1].base.y,12,1e-8,"Lake vertices sit on the shared water level");
         require(!cache.update(world,water,vertices,triangles,p,east(p),-north(p)) && cache.rebuilds()==1,"Stationary water is sampled once");
     });
+    test("water_view","Connected dry beach cells follow the shore and retain the intervening sill",[] {
+        World world;world.modules().set(Module::Ice,false);
+        const auto p=world.findLand();Hydrology water(world,p);
+        constexpr std::size_t columns=16;
+        std::array<SurfaceWaterVertex,columns*2> vertices{};
+        std::vector<std::array<std::size_t,3>> triangles;
+        for(std::size_t x=0;x<columns;++x) {
+            for(std::size_t z=0;z<2;++z) {
+                auto& v=vertices[2*x+z];
+                v.up=normalized(p+(east(p)*static_cast<double>(2*x)+north(p)*static_cast<double>(2*z))/world.config().radius);
+                v.available=true;v.inland=true;v.level=10;v.spacing=2;
+                v.altitude=x==0 ? 9.96 : x==3 ? 10.15 : 10.04;
+            }
+            if(x>0) {
+                const auto a=2*(x-1);triangles.push_back({a,a+2,a+1});triangles.push_back({a+1,a+2,a+3});
+            }
+        }
+        WaterSurfaceCache cache;
+        const auto update=[&]{cache.invalidate();cache.update(world,water,vertices,triangles,p,east(p),-north(p));};
+        update();
+        const auto& points=cache.points();
+        near(points[2].shoreDistance,1,1e-5,"Distance to the interpolated still-water line");
+        near(points[8].shoreSill,.15,1e-9,"Hollow remembers the crest of the intervening ridge");
+        require(points[8].shoreOpen>.99 && points.back().shoreOpen==0,"Shore has finite connected reach");
+        require(std::find(cache.wetTriangles().begin(),cache.wetTriangles().end(),4)!=cache.wetTriangles().end(),"Fully dry triangle close to water remains drawable");
+        for(std::size_t i:{6U,7U}) vertices[i].altitude=11;
+        update();require(points[8].shoreOpen==0,"High barrier blocks the basin behind it");
+        for(std::size_t i:{6U,7U}) {vertices[i].altitude=10.04;vertices[i].river=true;}
+        update();require(points[8].shoreOpen==0,"A separate river ribbon cannot propagate lake waves");
+        for(std::size_t i:{6U,7U}) {vertices[i].river=false;vertices[i].level=10.02;}
+        update();require(points[8].shoreOpen==0,"A neighbouring lake at another level cannot carry the wave");
+    });
+    test("water_view","Wave clock advances and retreats across sand, rock, calm water and ice",[] {
+        World world;const auto p=world.findCoast().position;Weather weather(world,p,79*86400);
+        WaterMotion motion(world,p);motion.setWindExperiment(20);motion.synchronize(world,weather,p);
+        require(motion.significantHeight()>.1,"Wind produces a measurable shore wave");
+        double sandMin=10,sandMax=-10,rockMin=10,rockMax=-10;
+        bool flooded=false,exposed=false,wetFilm=false;
+        for(int frame=0;frame<100;++frame) {
+            const auto waves=motion.shoreWaves();
+            const auto front=[&](double slope) {
+                double edge=-10;
+                for(int i=-160;i<=160;++i) {
+                    const double x=i*.05,depth=-x*slope;
+                    const auto q=normalized(p+east(p)*(x/world.config().radius));
+                    const auto w=waves.sample(q,depth,true,std::abs(x),1,2);
+                    if(depth+w.rise*w.blend>0) edge=x;
+                }
+                return edge;
+            };
+            const auto sand=front(.08),rock=front(.8);
+            sandMin=std::min(sandMin,sand);sandMax=std::max(sandMax,sand);
+            rockMin=std::min(rockMin,rock);rockMax=std::max(rockMax,rock);
+            const auto dry=waves.sample(p,-.04,true,1,1,2),wet=waves.sample(p,.04,true,1,1,2);
+            flooded|=dry.rise*dry.blend>.04;exposed|=wet.rise*wet.blend<-.04;
+            wetFilm|=dry.previousRise*dry.blend>.04 && dry.rise*dry.blend<.04;
+            near(waves.sample(p,-.04,true,1,1,2).rise,dry.rise,0,"Paused shore is repeatable");
+            const auto lake=waves.sample(p,-.04,false,1,1,2);
+            require(std::abs(lake.rise)<=.18 && lake.foam<=.32,"Sheltered inland wash stays small");
+            const auto sheltered=waves.sample(p,-.02,false,2,1,2,.17);
+            if(lake.rise<.11) require(sheltered.rise<.02,"Low waves cannot appear in the hollow behind a ridge");
+            for(const auto w:{waves.sample(p,0,true,1,0,2),waves.sample(p,0,true,18,1,2),waves.sample(p,0,true,1,1,28)})
+                require(w.rise==0 && w.foam==0 && w.blend==0,"Closed ice, out-of-range shore and coarse mesh are quiet");
+            motion.advanceClock(.12);
+        }
+        require(flooded && exposed && wetFilm,"The crest covers dry sand and leaves a wet band as it retreats");
+        require(sandMax-sandMin>1 && sandMax-sandMin>3*(rockMax-rockMin),"Gentle slope gives a wider horizontal excursion than a cliff");
+        WaterMotion calm(world,p);calm.setWindExperiment(0);calm.synchronize(world,weather,p);
+        require(calm.shoreWaves().sample(p,0,true,1,1,2).blend==0,"A flat spectrum leaves the shore still");
+        world.modules().set(Module::WaterMotion,false);motion.synchronize(world,weather,p);
+        require(motion.shoreWaves().sample(p,0,true,1,1,2).blend==0,"Disabling water motion removes swash");
+    });
+    test("water_view","Retreat film clips a narrow band crossing a triangle with no corner inside it",[] {
+        const std::array<SwashTrailPoint,3> bed{{{{0,0,0},1,3},{{6,0,0},-5,-3},{{0,0,4},1,3}}};
+        std::array<SwashTrailPoint,5> film{};
+        const auto n=clipSwashTrail(bed,film);
+        require(n==4,"Two shoreline crossings cut a four-corner strip");
+        double area=0;
+        for(std::size_t i=0;i<n;++i) {
+            require(film[i].currentDepth<=1e-9 && film[i].previousDepth>=-1e-9,"Film is exposed ground covered by the last wave");
+            require(film[i].bed.x>=1-1e-9 && film[i].bed.x<=3+1e-9,"Both waterlines meet the ground at the correct position");
+            area+=cross(film[i].bed,film[(i+1)%n].bed).y;
+        }
+        near(std::abs(area)*.5,16./3.,1e-9,"Clipped wet area matches the sloping triangle");
+        for(double depth:{-1.,1.}) {
+            auto uniform=bed;for(auto& v:uniform) {v.currentDepth=depth;v.previousDepth=depth;}
+            require(clipSwashTrail(uniform,film)==0,"No retreat film on uniformly dry or submerged ground");
+        }
+    });
     test("water_view","Hydrology steps invalidate depth without freezing waves or changing the world",[] {
         World world;Explorer explorer(world);const auto p=explorer.up();Simulation sim(world,p,79*86400);
         const double height=explorer.altitude();const std::array<SurfaceWaterVertex,3> vertices{{{p,{},world.elevation(p),true,false,2},{p,{},world.elevation(p),true,false,2},{p,{},world.elevation(p),true,false,2}}};

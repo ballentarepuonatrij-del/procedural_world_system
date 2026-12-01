@@ -138,6 +138,55 @@ WaveSurface WaterMotion::waves(Vec3 p,double depth,bool ocean,double minimumWave
     }
     return result;
 }
+ShoreWaves WaterMotion::shoreWaves() const {
+    ShoreWaves shore{};
+    if(!enabled_ || !initialized_) return shore;
+    shore.origin=anchor_;shore.east=east_;shore.north=north_;shore.radius=config_.radius;
+    double total=0;
+    for(std::size_t i=0;i<waves_.size();++i) {
+        shore.bands[i%3].weight+=waves_[i].variance;
+        total+=waves_[i].variance;
+    }
+    if(total<=1e-14) return shore;
+    shore.height=4*std::sqrt(total);
+    for(std::size_t i=0;i<shore.bands.size();++i) {
+        auto& b=shore.bands[i];const auto& wave=waves_[i];
+        b.weight/=total;
+        b.phase=std::remainder(wave.omega*time_+wave.phase,tau);
+        b.previousCos=std::cos(.72*wave.omega);b.previousSin=std::sin(.72*wave.omega);
+    }
+    return shore;
+}
+SwashSample ShoreWaves::sample(Vec3 up,double depth,bool ocean,double distance,double open,double spacing,double sill) const {
+    if(height<=0 || open<=0 || distance>=reach || spacing>=28) return {};
+    const double excursion=amplitude(height,ocean);
+    const double blend=(1-smoothstep(.20+excursion,1.0+2*excursion,depth))*
+        (1-smoothstep(reach*.55,reach,distance))*(1-smoothstep(8.,28.,spacing));
+    if(blend<=0) return {};
+    const auto offset=(up-origin)*radius;
+    const double x=dot(offset,east),z=dot(offset,north);
+    // Phase leads in deeper water. Adjacent parts of the front arrive at
+    // slightly different times, in coordinates independent of the render mesh.
+    const double along=.031*x+.046*z+.65*std::sin(.13*x-.09*z);
+    const double phase=along+.95*clamp(depth,-maxRise(ocean),2.);
+    double level=0,previous=0,velocity=0;
+    for(std::size_t i=0;i<bands.size();++i) {
+        const auto& b=bands[i];if(b.weight<.0001) continue;
+        const double angle=b.phase+phase/(1.+.65*static_cast<double>(i));
+        const double s=std::sin(angle),c=std::cos(angle);
+        level+=b.weight*s;velocity+=b.weight*c;
+        previous+=b.weight*(s*b.previousCos-c*b.previousSin);
+    }
+    const double a=excursion*open;
+    const double foam=blend*open*(ocean ? 1. : .32)*smoothstep(.008,.20,height)*(.35+.65*smoothstep(-.55,.65,velocity));
+    double rise=a*level,lastRise=a*std::max(level,previous-.10);
+    // A hollow behind a beach ridge can only fill once the crest clears the saddle.
+    if(depth<=0 && sill>-depth+.001) {
+        rise*=smoothstep(sill,sill+.025,rise);
+        lastRise*=smoothstep(sill,sill+.025,lastRise);
+    }
+    return {rise,lastRise,blend,foam};
+}
 Vec3 WaterMotion::current(Vec3 p,double belowSurface) const {
     if(!enabled_ || !oceanHere_) return {};
     auto flow=(east_*current_.east+north_*current_.north)*std::exp(-std::max(0.0,belowSurface-mixedDepth_)/mixedDepth_);

@@ -34,6 +34,13 @@ varying float distanceToEye,fogDistance;
 void main() {
     vec4 color=gl_Color;
     if(river>0.5) color.rgb*=mix(texture2D(ripples,surface.xy).r,1.0,surface.z);
+    if(river<0.5 && surface.y>0.001 && surface.x<0.27) {
+        float flecks=texture2D(fractures,iceUV).b;
+        float edge=1.0-smoothstep(0.005,0.025+surface.y*(0.035+0.15*flecks),surface.x);
+        float foam=surface.y*edge*smoothstep(0.0005,0.009,surface.x)*smoothstep(0.19,0.67,flecks);
+        color.rgb=mix(color.rgb,vec3(0.78,0.90,0.89)*light,foam);
+        color.a=max(color.a,foam*0.84);
+    }
     if(surface.z>0.001) {
         vec4 pattern=texture2D(fractures,iceUV);
         float fade=surface.z*(1.0-smoothstep(70.0,200.0,distanceToEye));
@@ -84,7 +91,17 @@ struct WaterEffects::Impl {
             const double crack=1-smoothstep(.012,.085,std::sqrt(second)-std::sqrt(first));
             const auto index=static_cast<std::size_t>(y*256+x)*3;
             pixels[index]=static_cast<unsigned char>(std::lround(255*crack));
-            pixels[index+1]=static_cast<unsigned char>(std::lround(255*(.3+.7*randomUnit(hash64(index+701)))));pixels[index+2]=0;
+            pixels[index+1]=static_cast<unsigned char>(std::lround(255*(.3+.7*randomUnit(hash64(index+701)))));
+            // Periodic value noise in the spare channel breaks foam into
+            // patches at several scales. The same mip chain filters distant flecks.
+            const auto grain=[&](int cells) {
+                const double gridX=(x+.5)*cells/256.,gridY=(y+.5)*cells/256.;
+                const int ix0=static_cast<int>(gridX),iy0=static_cast<int>(gridY);
+                const double fx=smoothstep(0,1,gridX-ix0),fy=smoothstep(0,1,gridY-iy0);
+                const auto at=[&](int dx,int dy){return randomUnit(58321+((iy0+dy)%cells)*cells+(ix0+dx)%cells);};
+                return mix(mix(at(0,0),at(1,0),fx),mix(at(0,1),at(1,1),fx),fy);
+            };
+            pixels[index+2]=static_cast<unsigned char>(std::lround(255*(.48*grain(12)+.34*grain(37)+.18*grain(83))));
         }
         glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -102,7 +119,8 @@ struct WaterEffects::Impl {
 };
 WaterEffects::WaterEffects()=default;WaterEffects::~WaterEffects()=default;
 void WaterEffects::initialize(bool enabled) {if(enabled) {impl_=std::make_unique<Impl>();impl_->setup();}}
-const char* WaterEffects::backend() const {return impl_ && impl_->program ? "ice-glsl" : "colored-ice";}
+bool WaterEffects::programmable() const {return impl_ && impl_->program;}
+const char* WaterEffects::backend() const {return programmable() ? "ice-glsl" : "colored-ice";}
 void WaterEffects::prepare(Vec3 anchor,Vec3 eastAxis,Vec3 northAxis,Vec3 hydroAnchor,double radius,double light) {
     if(!impl_ || !impl_->program) return;
     auto& p=*impl_;const auto he=east(hydroAnchor),hn=north(hydroAnchor);const auto project=[&](Vec3 v){return Vec3{dot(v,he),dot(v,hn),dot(v,hydroAnchor)};};

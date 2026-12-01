@@ -1,12 +1,18 @@
-# Скачать PlanetLab 0.35.2
+# Скачать PlanetLab 0.36.0
 
-- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.2-win64.zip)
-- [Исходный код и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.2-source.zip)
+- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.36.0-win64.zip)
+- [Исходный код и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.36.0-source.zip)
 - [Контрольные суммы SHA-256](SHA256SUMS.txt)
 
-В этой версии на морских берегах слышен мягкий плеск пруда. Нажмите **O**, чтобы выйти к морю. В записи 0:00–0:10 — обычный морской берег при ветре 7 м/с, 0:10–0:20 — берег у обрыва при 28 м/с. [Послушать версию 0.35.2 (WAV, 20 секунд)](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/audio/shoreline-0.35.2.wav)
+Волна заходит на берег, оставляет неровную кромку пены и при отступлении открывает тёмную полосу мокрого грунта. Нажмите **O**, подойдите к воде и посмотрите вдоль берега. [Посмотреть накат в симуляторе (MP4)](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.36.0-swash.mp4)
 
 Для сборки распакуйте архив исходников целиком. Импортируйте `.vsconfig` в Visual Studio Installer, откройте `PlanetLab-source/PlanetLab.sln`, выберите **Release | x64** и нажмите **F5**.
+
+## Мягкий плеск на морских берегах 0.35.2
+
+[Windows x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.2-win64.zip) · [Исходники и решение Visual Studio](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.35.2-source.zip)
+
+В этой версии на морских берегах слышен мягкий плеск пруда. Нажмите **O**, чтобы выйти к морю. В записи 0:00–0:10 — обычный морской берег при ветре 7 м/с, 0:10–0:20 — берег у обрыва при 28 м/с. [Послушать версию 0.35.2 (WAV, 20 секунд)](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/audio/shoreline-0.35.2.wav)
 
 ## Плеск у пруда 0.35.1
 

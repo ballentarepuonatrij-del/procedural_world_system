@@ -120,10 +120,13 @@ void main() {
             *(1.0-smoothstep(0.34,0.52,scale.r))*0.58;
     }
     float wetness=backgroundWetness;
-    if(waterEnabled>0.5 && waterUV.x>0.0 && waterUV.y>0.0 && waterUV.x<1.0 && waterUV.y<1.0) {
+    bool inWaterGrid=waterUV.x>0.0 && waterUV.y>0.0 && waterUV.x<1.0 && waterUV.y<1.0;
+    vec2 shoreWater=vec2(0.0);
+    if((waterEnabled>0.5 || causticStrength>0.001) && inWaterGrid) {
         vec4 wet=texture2D(moisture,waterUV);
         vec2 border=min(waterUV*64.0-0.5,63.5-waterUV*64.0);
-        wetness=mix(backgroundWetness,wet.r,wet.a*smoothstep(0.0,4.0,min(border.x,border.y)));
+        shoreWater=smoothstep(vec2(0.0),vec2(0.5),wet.gb);
+        if(waterEnabled>0.5) wetness=mix(backgroundWetness,wet.r,wet.a*smoothstep(0.0,4.0,min(border.x,border.y)));
     }
     float dark=1.0-wetness*dot(w,vec4(0.28,0.42,0.34,0.08));
     vec3 dry=gl_Color.rgb;
@@ -136,8 +139,7 @@ void main() {
     }
     vec3 albedo=mix(dry,vec3(0.36,0.36,0.35),exposure)*dark*(1.0+detail*1.5);
     vec3 color=albedo*illumination;
-    if(causticStrength>0.001 && sunEnabled>0.5 && distanceToEye<180.0 &&
-       waterUV.x>0.0 && waterUV.y>0.0 && waterUV.x<1.0 && waterUV.y<1.0) {
+    if(causticStrength>0.001 && sunEnabled>0.5 && distanceToEye<180.0 && inWaterGrid) {
         vec4 water=texture2D(waterOptics,waterUV);
         float depth=opticalRange.x+water.r*opticalRange.y-causticReceiver.w;
         if(water.a>0.8 && depth>0.0 && depth<24.0) {
@@ -149,7 +151,9 @@ void main() {
             if(causticAxes.y>0.0) flux+=causticAxes.y*transmittedFlux(p.zx,water.g);
             if(causticAxes.z>0.0) flux+=causticAxes.z*transmittedFlux(p.xy,water.g);
             float contrast=flux*8.0-1.0;
-            float transmission=smoothstep(0.0,0.12,depth)*(1.0-smoothstep(12.0,24.0,depth))*exp(-depth*0.10)*water.b;
+            // Only persistently submerged bed can focus light beneath the surf.
+            float excursion=max(shoreWater.x*opticalRange.z,shoreWater.y*opticalRange.w)*(1.0-water.g);
+            float transmission=smoothstep(excursion,excursion+0.12,depth)*(1.0-smoothstep(12.0,24.0,depth))*exp(-depth*0.10)*water.b;
             float light=max(dot(normalize(eyeNormal),normalize(gl_LightSource[0].position.xyz)),0.0);
             color+=albedo*gl_LightSource[0].diffuse.rgb*light*contrast*0.9*transmission*fade*smoothstep(0.8,1.0,water.a)*causticStrength;
         }
@@ -248,7 +252,7 @@ struct TerrainMaterials::Impl {
         glGenTextures(1,&wetTexture);glBindTexture(GL_TEXTURE_2D,wetTexture);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812F);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812F);
-        glTexImage2D(GL_TEXTURE_2D,0,GL_LUMINANCE_ALPHA,64,64,0,GL_LUMINANCE_ALPHA,GL_UNSIGNED_BYTE,nullptr);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,64,64,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
         glGenTextures(1,&bedTexture);glBindTexture(GL_TEXTURE_2D,bedTexture);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812F);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812F);
@@ -327,14 +331,16 @@ void TerrainMaterials::prepare(const World& world,const Hydrology& water,Vec3 an
     p.waterDirty=p.waterDirty || p.waterEnabled!=water.enabled();p.waterEnabled=water.enabled();
     if(p.waterDirty || p.wetSteps!=water.steps() || p.wetRevision!=water.revision() ||
        p.wetSeed!=world.config().seed || length(p.wetAnchor-hyd)>1e-12 || p.wetX!=water.cellX(0) || p.wetZ!=water.cellZ(0)) {
-        std::array<unsigned char,64*64*2> pixels{};const auto& cells=water.grid().cells;
+        std::array<unsigned char,64*64*4> pixels{};const auto& cells=water.grid().cells;
         for(std::size_t i=0;i<cells.size();++i) {
             const auto& cell=cells[i];const double saturation=cell.soil>0 ? cell.soilWater/(RunoffGrid::porosity*cell.soil) : 0;
-            pixels[i*2]=static_cast<unsigned char>(std::lround(255*(cell.sea || cell.reservoir ? 1 : materialWetness(saturation,cell.water))));
-            pixels[i*2+1]=cell.masked ? 0 : 255;
+            pixels[i*4]=static_cast<unsigned char>(std::lround(255*(cell.sea || cell.reservoir ? 1 : materialWetness(saturation,cell.water))));
+            pixels[i*4+1]=cell.sea ? 255 : 0;
+            pixels[i*4+2]=cell.reservoir && !cell.sea && cell.flowSpeed<=0 ? 255 : 0;
+            pixels[i*4+3]=cell.masked ? 0 : 255;
         }
         GLint binding=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);glBindTexture(GL_TEXTURE_2D,p.wetTexture);
-        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,64,64,GL_LUMINANCE_ALPHA,GL_UNSIGNED_BYTE,pixels.data());
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
         p.optics=waterOpticsMap(world,water);glBindTexture(GL_TEXTURE_2D,p.opticsTexture);
         glTexSubImage2D(GL_TEXTURE_2D,0,0,0,64,64,GL_RGBA,GL_UNSIGNED_SHORT,p.optics.pixels.data());glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(binding));
         p.waterDirty=false;p.wetSteps=water.steps();p.wetRevision=water.revision();p.wetSeed=world.config().seed;
@@ -343,8 +349,10 @@ void TerrainMaterials::prepare(const World& world,const Hydrology& water,Vec3 an
     const auto localSun=project(sun);
     const double strength=caustics && p.optics.wet && altitude<p.optics.levelBase+p.optics.levelRange+220 ? detailStrength*smoothstep(.05,.3,localSun.z) : 0;
     p.opticsActive=strength>.001;p.real(p.uniforms[14],static_cast<float>(strength));
-    p.vector4(p.uniforms[12],static_cast<float>(p.optics.levelBase),static_cast<float>(p.optics.levelRange),0,0);
     if(p.opticsActive) {
+        const double height=motion.significantHeight();
+        p.vector4(p.uniforms[12],static_cast<float>(p.optics.levelBase),static_cast<float>(p.optics.levelRange),
+                  static_cast<float>(ShoreWaves::amplitude(height,true)),static_cast<float>(ShoreWaves::amplitude(height,false)));
         const auto ray=refractLight(-localSun,{0,0,1},1,1.333);
         setVector(p.uniforms[13],ray.z<-.001 ? (he*ray.x+hn*ray.y)/-ray.z : Vec3{});
         const Vec3 origin=anchor*world.config().radius,material=materialOrigin(origin);

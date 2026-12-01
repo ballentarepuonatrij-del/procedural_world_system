@@ -200,7 +200,10 @@ private:
     std::vector<SurfaceWaterVertex> waterVertices_;
     std::vector<std::array<std::size_t,3>> waterTriangles_;
     struct WaterDrawVertex { Vec3 position; Color color; float alpha; double depth; std::array<float,4> optics{}; };
-    std::vector<WaterDrawVertex> waterFrame_,waterDraw_;
+    std::vector<WaterDrawVertex> waterFrame_,waterDraw_,waterOpticalDraw_;
+    struct WetSandVertex {Vec3 bed;float alpha;};
+    std::vector<WetSandVertex> wetSand_;
+    std::vector<float> previousShoreDepth_;
     WaterSurfaceCache waterSurface_;
     WaterEffects waterEffects_;
     std::vector<std::size_t> waterActiveTriangles_;

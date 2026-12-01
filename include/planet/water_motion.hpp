@@ -10,6 +10,22 @@ double waveFrequency(double waveNumber,double depth,double gravity=standardGravi
 Wind2 advanceSlab(Wind2 current,Wind2 stress,double mixedDepth,double coriolis,double drag,double seconds);
 double waterPressure(double airPressure,double depth,bool ocean,double gravity=standardGravity);
 struct WaveSurface { double height{}; Vec3 gradient{}; };
+struct SwashSample {
+    double rise=0,previousRise=0,blend=0,foam=0;
+};
+// Local, visual excursion about a reservoir's still-water level.
+struct ShoreWaves {
+    static constexpr double reach=18;
+    static constexpr double maxRise(bool ocean) {return ocean ? 1.1 : .18;}
+    static constexpr double amplitude(double significantHeight,bool ocean) {
+        return std::min(maxRise(ocean),significantHeight*(ocean ? 1.65 : .75));
+    }
+    Vec3 origin,east,north;
+    double radius=0,height=0;
+    struct Band {double weight=0,phase=0,previousCos=1,previousSin=0;};
+    std::array<Band,3> bands{};
+    SwashSample sample(Vec3 up,double depth,bool ocean,double distance,double open,double spacing,double sill=0) const;
+};
 struct LiquidSample {
     bool present=false,ocean=false,river=false;
     double bed{},level{},depth{},sediment{};
@@ -28,6 +44,7 @@ public:
     std::optional<double> windExperiment() const { return experiment_; }
     Vec3 windAt(const Weather& weather,Vec3 unit) const;
     WaveSurface waves(Vec3 unit,double depth,bool ocean=true,double minimumWavelength=0) const;
+    ShoreWaves shoreWaves() const;
     Vec3 current(Vec3 unit,double belowSurface=0) const;
     Vec3 forcingWind() const { return wind_; }
     bool enabled() const { return enabled_; }

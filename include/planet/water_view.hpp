@@ -21,7 +21,10 @@ struct WaterSurfacePoint {
     double depth=0;
     bool ocean=false;
     IceSample ice;
+    double shoreDistance=ShoreWaves::reach,shoreOpen=0,shoreSill=0;
 };
+struct SwashTrailPoint {Vec3 bed;double currentDepth=0,previousDepth=0;};
+std::size_t clipSwashTrail(const std::array<SwashTrailPoint,3>& triangle,std::array<SwashTrailPoint,5>& result);
 // Only hydrostatic data is cached. Waves, camera-dependent reflection and
 // visibility remain live. Invalidate when adopting a mesh or loading a world,
 // including snapshots with equal counters and vertex counts.

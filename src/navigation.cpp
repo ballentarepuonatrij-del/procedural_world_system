@@ -26,7 +26,7 @@ void Explorer::look(double horizontal, double vertical) {
     heading_ = normalized(rotate(heading_,up_,-horizontal));
     pitch_ = clamp(pitch_+vertical,-radians(88),radians(88));
 }
-void Explorer::update(const World& world, const Input& input, double dt,const Hydrology* water,const WaterMotion* motion,const Flora* flora) {
+void Explorer::update(const World& world, const Input& input, double dt,const Hydrology* water,const WaterMotion* motion,const Flora* flora,bool wavesMoving) {
     if (!std::isfinite(dt) || dt < 0 || dt > 10) throw std::invalid_argument("Invalid navigation timestep");
     cave_=world.caveSite(up_);
     unsigned modules=0;
@@ -38,7 +38,7 @@ void Explorer::update(const World& world, const Input& input, double dt,const Hy
     // Physics stays stable after slow frames. The desktop caps elapsed time at 0.1 s.
     while (dt > 1e-10) {
         const double slice = std::min(dt,1.0/120.0);
-        step(world,input,slice,water,motion,flora); dt -= slice;
+        step(world,input,slice,water,motion,flora,wavesMoving); dt -= slice;
     }
     jumpHeld_ = input.jump;
 }
@@ -51,7 +51,7 @@ void Explorer::refreshObstacles(const World& world,const Hydrology* water,const 
     obstacleAnchor_=up_;
     obstacleFloraDay_=day; obstacleYoung_=young;
 }
-void Explorer::step(const World& world, const Input& input, double dt,const Hydrology* water,const WaterMotion* motion,const Flora* flora) {
+void Explorer::step(const World& world, const Input& input, double dt,const Hydrology* water,const WaterMotion* motion,const Flora* flora,bool wavesMoving) {
     if(!flying) refreshObstacles(world,water,flora);
     auto liquid=liquidAt(world,water,motion,up_);
     const bool onIce=liquid.ice.supports && altitude_-eyeHeight>=liquid.surfaceLevel-.08;
@@ -144,7 +144,10 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
         verticalSpeed_ = 0; grounded_ = altitude_ <= floor+0.01;
     } else if(swimming_) {
         const double buoyancy=world.config().gravity*(1.14*immersed-1);
-        verticalSpeed_+=(buoyancy+vertical*5-2.4*verticalSpeed_-0.6*std::abs(verticalSpeed_)*verticalSpeed_)*dt;
+        const double below=std::max(0.,liquid.level-altitude_+.5*eyeHeight);
+        const double orbital=wavesMoving ? liquid.surfaceVerticalSpeed*std::exp(-liquid.orbitalWaveNumber*below) : 0;
+        const double relative=verticalSpeed_-orbital;
+        verticalSpeed_+=(buoyancy+vertical*5-2.4*relative-.6*std::abs(relative)*relative)*dt;
         altitude_+=verticalSpeed_*dt;
         if(altitude_<floor) { altitude_=floor; verticalSpeed_=std::max(0.0,verticalSpeed_); }
         grounded_=altitude_<=floor+0.01;
@@ -163,7 +166,9 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
     }
     if(altitude_>space.ceiling-0.20) { altitude_=std::max(floor,space.ceiling-0.20); verticalSpeed_=std::min(0.0,verticalSpeed_); }
     underground_=space.roof && altitude_<world.surface(up_);
-    liquid=liquidFor(up_);
+    updateImmersion(liquidFor(up_));
+}
+void Explorer::updateImmersion(const LiquidSample& liquid) {
     if(!liquid.present || altitude_>liquid.level+0.04) underwater_=false;
     else if(altitude_<liquid.level-0.04) underwater_=true;
 }

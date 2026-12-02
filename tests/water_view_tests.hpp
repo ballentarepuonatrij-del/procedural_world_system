@@ -31,10 +31,10 @@ void registerWaterViewTests() {
         World world;const auto p=world.findCoast().lookToward;Weather weather(world,p,79*86400);
         for(double speed:{0.,4.,15.,40.}) {
             WaterMotion motion(world,p);motion.setWindExperiment(speed);motion.synchronize(world,weather,p);
-            const double bound=2*motion.significantHeight();
+            const double bound=motion.displacementBound();
             for(int i=0;i<40;++i) {
                 motion.advanceClock(.39);const auto q=normalized(p+east(p)*((i-20)*3/world.config().radius));
-                for(bool ocean:{false,true}) for(double depth:{.01,.2,3.,500.}) for(double wavelength:{0.,4.,16.,48.,72.})
+                for(bool ocean:{false,true}) for(double depth:{.01,.2,3.,500.}) for(double wavelength:{0.,4.,16.,48.,72.,150.,320.,560.})
                     require(std::abs(motion.waves(q,depth,ocean,wavelength).height)<=bound+1e-12,"Conservative bound covers phase filtering and shallow water");
             }
         }
@@ -120,7 +120,7 @@ void registerWaterViewTests() {
             require(std::abs(lake.rise)<=.18 && lake.foam<=.32,"Sheltered inland wash stays small");
             const auto sheltered=waves.sample(p,-.02,false,2,1,2,.17);
             if(lake.rise<.11) require(sheltered.rise<.02,"Low waves cannot appear in the hollow behind a ridge");
-            for(const auto w:{waves.sample(p,0,true,1,0,2),waves.sample(p,0,true,18,1,2),waves.sample(p,0,true,1,1,28)})
+            for(const auto w:{waves.sample(p,0,true,1,0,2),waves.sample(p,0,true,ShoreWaves::reach,1,2),waves.sample(p,0,true,1,1,28)})
                 require(w.rise==0 && w.foam==0 && w.blend==0,"Closed ice, out-of-range shore and coarse mesh are quiet");
             motion.advanceClock(.12);
         }

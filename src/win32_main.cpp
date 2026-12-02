@@ -406,11 +406,13 @@ public:
                 input.sprint=down(VK_SHIFT); input.jump=down(VK_SPACE);
             }
             const auto navigationStart=Clock::now();
-            explorer_.update(world_,input,view_.globe ? 0 : dt,&simulation_.water,&simulation_.motion,&simulation_.flora);
+            explorer_.update(world_,input,view_.globe ? 0 : dt,&simulation_.water,&simulation_.motion,&simulation_.flora,modelDt>0);
             const auto simulationStart=Clock::now();
             simulation_.water.snow.setObserved(!view_.globe && !explorer_.underground() &&
                 explorer_.altitude()-world_.surface(explorer_.up())<350 && (!explorer_.flying || explorer_.flightSpeed<2000));
             simulation_.advance(world_,explorer_.up(),modelDt);
+            const auto eyeWater=liquidAt(world_,&simulation_.water,&simulation_.motion,explorer_.up());
+            explorer_.updateImmersion(eyeWater);
             const double faunaDt=world_.modules().enabled(Module::Fauna) ? modelDt : 0;
             simulation_.fauna.advance(world_,explorer_.up(),faunaDt,explorer_.altitude(),!view_.globe && !explorer_.underground());
             const auto audioStart=Clock::now();
@@ -418,7 +420,7 @@ public:
             if(!focused_) acoustics.audible=false;
             audio_->update(acoustics);view_.audioAvailable=audio_->available();
             const auto renderStart=Clock::now();
-            renderer_->draw(world_,explorer_,simulation_,view_);
+            renderer_->draw(world_,explorer_,simulation_,view_,eyeWater);
             const double renderMs=std::chrono::duration<double,std::milli>(Clock::now()-renderStart).count();
             renderTime+=renderMs; longestRender=std::max(longestRender,renderMs);
             ++frames;
@@ -549,7 +551,7 @@ public:
             out << "swimming=" << explorer_.swimming() << "\nunderwater=" << explorer_.underwater()
                 << "\nwater_surface_m=" << liquid.level << "\nliquid_depth_m=" << liquid.depth << "\neye_depth_m=" << diveDepth
                 << "\nwater_pressure_Pa=" << waterPressure(world_.sample(explorer_.up(),view_.seconds).pressure,diveDepth,liquid.ocean,world_.config().gravity)
-                << "\nwave_hs_m=" << simulation_.motion.significantHeight() << "\nwave_time_s=" << simulation_.motion.seconds()
+                << "\nwave_hs_m=" << simulation_.motion.significantHeight() << "\nwave_period_s=" << simulation_.motion.meanWavePeriod() << "\nwave_time_s=" << simulation_.motion.seconds()
                 << "\nwater_wind_m_s=" << length(simulation_.motion.forcingWind())
                 << "\nwater_wind_experiment_m_s=" << simulation_.motion.windExperiment().value_or(-1)
                 << "\ncurrent_east_m_s=" << dot(liquid.current,east(explorer_.up()))
@@ -675,7 +677,9 @@ private:
         modalAction([&] {
             ++settingsOpened_;const auto initial=currentPreferences();SettingsActions actions;
             actions.preview=[&](const Preferences& next) {
-                applyDisplay(next);renderer_->draw(world_,explorer_,simulation_,view_);SwapBuffers(dc_);
+                applyDisplay(next);
+                const auto eyeWater=liquidAt(world_,&simulation_.water,&simulation_.motion,explorer_.up());
+                renderer_->draw(world_,explorer_,simulation_,view_,eyeWater);SwapBuffers(dc_);
             };
             actions.commit=[&](const Preferences& next) {
                 savePreferences(options_.settingsPath,next);world_.modules()=next.modules;applyDisplay(next);
@@ -727,11 +731,19 @@ private:
         if(!simulation_.global.strongest(kind)) return false;
         const auto p=simulation_.global.observation(kind);
         explorer_.teleport(world_,p);simulation_.advance(world_,p,0);explorer_.teleport(world_,p,&simulation_.water);
+        double heading=pi/2,pitch=kind==StormKind::Thunderstorm ? 12. : -3.;
         if(world_.climatology(p).ocean) {
-            explorer_.flying=true;const double speed=explorer_.flightSpeed;explorer_.flightSpeed=20;
+            const double hs=simulation_.motion.significantHeight();
+            const auto wind=simulation_.motion.forcingWind();
+            explorer_.flying=true;const double speed=explorer_.flightSpeed;
+            explorer_.flightSpeed=clamp(8.+.48*hs,10.,22.);
             explorer_.update(world_,{0,0,1,false,false},1,&simulation_.water,&simulation_.motion);explorer_.flightSpeed=speed;
+            if(hs>.8 && length(wind)>.5) {
+                heading=std::atan2(-dot(wind,east(p)),-dot(wind,north(p)))+radians(15);
+                pitch=-8;
+            }
         }
-        explorer_.look(pi/2,radians(kind==StormKind::Thunderstorm ? 12 : -3));
+        explorer_.look(heading-explorer_.heading(),radians(pitch)-explorer_.pitch());
         view_.globe=false;noon();if(renderer_) renderer_->invalidate();return true;
     }
     void visitPhenomenon(Phenomenon kind) {
@@ -973,7 +985,11 @@ private:
         });
         else if(key=='N') {
             const auto wind=simulation_.motion.windExperiment();
-            simulation_.motion.setWindExperiment(!wind ? std::optional<double>{8} : (*wind<12 ? std::optional<double>{16} : std::nullopt));
+            std::optional<double> next;
+            if(!wind) next=8;
+            else if(*wind<12) next=16;
+            else if(*wind<24) next=32;
+            simulation_.motion.setWindExperiment(next);
         }
         else if(key=='J') {
             constexpr std::array<Landform,5> tour{Landform::Karst,Landform::Canyon,Landform::Mountains,Landform::MountainValley,Landform::Gorge};

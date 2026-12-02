@@ -707,7 +707,7 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
     grassPainter_.draw(grass_,grassField_,grassDraw_);
     glPopAttrib();
 }
-void Renderer::draw(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view) {
+void Renderer::draw(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,const LiquidSample& liquid) {
     if(view.globe) explorerPainter_.reset();
     timings_={};deerCount_=0;snowCount_=coarseSnowCount_=blowingSnowCount_=0;deerFaces_.clear();deerShadows_.clear();
     opticalTriangles_=dustCount_=0;phenomena_={};phenomenaForcing_={};phenomenaForcing_.enabled=false;
@@ -772,7 +772,6 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
     keyLight_=mainLight(lighting_);
     skyTable_.update(lighting_);
     const bool wireframe=view.surfaceStyle==SurfaceStyle::Wireframe && !view.globe;
-    const auto liquid=liquidAt(world,&water,&simulation.motion,explorer.up());
     const bool submerged=explorer.underwater() && !view.globe;
     const double diveDepth=submerged ? std::max(0.0,liquid.level-explorer.altitude()) : 0;
     meterLux_=lighting_.skyLux+lighting_.sunLux+lighting_.moonLux;
@@ -892,7 +891,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         {
             DrawTimer timer{timings_.optics};
             materials_.prepare(world,water,anchor_,east_,north_,1-smoothstep(400,1800,travelSpeed),simulation.motion,sun.sunDirection,explorer.altitude(),view.causticsEnabled && !wireframe && !keyLight_.lunar && lighting_.direct>.002);
-            waterEffects_.prepare(anchor_,east_,north_,water.directionAt(0,0),world.config().radius,daylight);
+            waterEffects_.prepare(anchor_,east_,north_,water.directionAt(0,0),world.config().radius,daylight,simulation.motion.seconds(),simulation.motion.forcingWind());
         }
         const bool showGrid=view.surfaceStyle!=SurfaceStyle::Natural;
         if(showGrid) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.0f,1.0f); }
@@ -1021,11 +1020,11 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
     waterVisible_.assign(waterVertices_.size(),0);waterOutside_.resize(waterVertices_.size());
     const ViewFrustum frustum(local(eye-origin),local(explorer.forward()),local(explorer.up()),radians(72),
         static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater()),400000);
-    // Cauchy-Schwarz: sum of 24 amplitudes <= sqrt(3) * Hs. The
-    // slightly larger bound also covers depth limiting and wave filtering.
+    // Include the second harmonics and maximum local wash in the culling margin.
     const auto shoreWaves=motion.shoreWaves();
-    const double waveBound=2*shoreWaves.height;
+    const double waveBound=motion.displacementBound();
     const bool wire=view.surfaceStyle==SurfaceStyle::Wireframe;
+    const bool stormSea=shoreWaves.height>.8 && !wire;
     if(!wire && world.modules().enabled(Module::Atmosphere)) glEnable(GL_FOG);
     for(const auto i:waterSurface_.wetVertices()) waterOutside_[i]=frustum.outside(surface[i].base,waveBound);
     for(const auto index:waterSurface_.wetTriangles()) {
@@ -1036,6 +1035,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
     }
     const bool opticalWater=!wire && waterEffects_.programmable();
     const bool simpleFoam=!wire && !opticalWater;
+    const double roughSea=smoothstep(.35,5.,shoreWaves.height);
     const Color foamColor{static_cast<float>(.78*daylight),static_cast<float>(.90*daylight),static_cast<float>(.89*daylight)};
     const auto tint=[&](Color& color,double amount) {
         color={static_cast<float>(mix(color.r,foamColor.r,amount)),static_cast<float>(mix(color.g,foamColor.g,amount)),
@@ -1061,7 +1061,10 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
         const Vec3 reflected=normal*(2*dot(normal,sun))-sun;
         const double shine=explorer.underwater() ? 0 : std::pow(std::max(0.0,dot(reflected,towardEye)),72);
         const double mud=ground.available ? 1-std::exp(-ground.sedimentKgM3/12) : 0;
-        const double light=daylight;
+        const double breaker=roughSea*swash.foam*(1-smoothstep(.12,.45+.16*std::min(shoreWaves.height,12.),liveDepth));
+        const double whitecap=explorer.underwater() || !ocean ? 0 : std::max(wave.whitecap*ice.waveFactor()*(1-swash.blend),breaker*.80);
+        const double face=ocean ? clamp(dot(normal,sun)-dot(v.up,sun),-.35,.4)*(1.7*roughSea)*ice.waveFactor() : 0;
+        const double light=daylight*(1+face);
         const Color clear=v.wetland ? Color{.12f,.20f,.10f} : v.inland ? Color{.035f,.24f,.22f} : Color{0.025f,0.29f,0.37f};
         const Color silt{0.39f,0.29f,0.12f};
         const auto sky=skyAt(normal*(2*dot(normal,towardEye))-towardEye);
@@ -1075,13 +1078,30 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
             color={static_cast<float>(mix(color.r,mix(.16,.70,opaque)*light+shine*.28*keyLight_.color.r,ice.cover)),static_cast<float>(mix(color.g,mix(.35,.82,opaque)*light+shine*.28*keyLight_.color.g,ice.cover)),static_cast<float>(mix(color.b,mix(.43,.88,opaque)*light+shine*.28*keyLight_.color.b,ice.cover))};
             alpha=mix(alpha,(.18+.78*opaque+.25*fresnel)*smoothstep(0,.035,depth),ice.cover);
         }
+        if(simpleFoam && whitecap>0) {tint(color,.80*whitecap);alpha=std::max(alpha,.84*whitecap);}
         if(simpleFoam && foam>0 && liveDepth>0) {
             const double amount=.72*foam*(1-smoothstep(.008,.13,liveDepth));
             tint(color,amount);alpha=std::max(alpha,amount*.8);
         }
         vertices[i]={local(position-origin),color,static_cast<float>(clamp(alpha,0.0,0.98)),liveDepth};
         vertices[i].optics={static_cast<float>(liveDepth),static_cast<float>(foam),static_cast<float>(ice.cover),static_cast<float>(ice.thickness)};
+        vertices[i].whitecap=static_cast<float>(whitecap);
+        vertices[i].roughness=ocean && !explorer.underwater() ? static_cast<float>(roughSea*ice.waveFactor()*smoothstep(.03,1.,liveDepth)) : 0;
         ++waterShadedVertices_;
+    }
+    if(stormSea) {
+        // At a grazing angle a distant wave can project over a nearer one.
+        // Draw the transparent height field back to front, keeping the scene
+        // depth available for submerged limbs and the following river pass.
+        stormDrawOrder_.clear();
+        const auto sight=local(explorer.forward());
+        for(const auto index:waterActiveTriangles_) {
+            const auto& t=waterTriangles_[index];
+            const auto center=vertices[t[0]].position+vertices[t[1]].position+vertices[t[2]].position;
+            stormDrawOrder_.emplace_back(static_cast<float>(dot(center,sight)),index);
+        }
+        std::sort(stormDrawOrder_.rbegin(),stormDrawOrder_.rend());
+        for(std::size_t j=0;j<stormDrawOrder_.size();++j) waterActiveTriangles_[j]=stormDrawOrder_[j].second;
     }
     for(const auto index:waterActiveTriangles_) {
         const auto& t=waterTriangles_[index];
@@ -1098,6 +1118,8 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
                 const double fraction=(a.depth-0.0005)/(a.depth-b.depth);
                 clipped[count++]={a.position+(b.position-a.position)*fraction,
                     {static_cast<float>(mix(a.color.r,b.color.r,fraction)),static_cast<float>(mix(a.color.g,b.color.g,fraction)),static_cast<float>(mix(a.color.b,b.color.b,fraction))},0,0};
+                clipped[count-1].roughness=static_cast<float>(mix(a.roughness,b.roughness,fraction));
+                clipped[count-1].whitecap=static_cast<float>(mix(a.whitecap,b.whitecap,fraction));
                 for(std::size_t component=0;component<4;++component)
                     clipped[count-1].optics[component]=static_cast<float>(mix(a.optics[component],b.optics[component],fraction));
                 if(simpleFoam) {
@@ -1108,7 +1130,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
         }
         if(count>=3) {
             const auto& a=vertices[t[0]];const auto& b=vertices[t[1]];const auto& c=vertices[t[2]];
-            const bool textured=opticalWater && (std::max({a.optics[2],b.optics[2],c.optics[2]})>.001f ||
+            const bool textured=opticalWater && (stormSea || std::max({a.whitecap,b.whitecap,c.whitecap})>.012f || std::max({a.optics[2],b.optics[2],c.optics[2]})>.001f ||
                 (std::min({a.depth,b.depth,c.depth})<.27 && std::max({a.optics[1],b.optics[1],c.optics[1]})>.001f));
             auto& batch=textured ? waterOpticalDraw_ : triangles;
             for(std::size_t j=1;j+1<count;++j) {
@@ -1140,6 +1162,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
     }
     if(!triangles.empty() || !waterOpticalDraw_.empty()) {
         static_assert(sizeof(Color)==3*sizeof(float));
+        static_assert(offsetof(WaterDrawVertex,roughness)==offsetof(WaterDrawVertex,whitecap)+sizeof(float));
         static_assert(offsetof(WaterDrawVertex,alpha)==offsetof(WaterDrawVertex,color)+sizeof(Color));
         // Deep open water uses the inexpensive fixed-function path. Only foam
         // and ice need the texture shader. Both sets share the clipped mesh.
@@ -1153,7 +1176,10 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
             glDrawArrays(GL_TRIANGLES,0,static_cast<GLsizei>(batch.size()));
         };
         if(!triangles.empty()) draw(triangles);
-        if(!waterOpticalDraw_.empty()) {waterEffects_.begin(false);draw(waterOpticalDraw_);waterEffects_.end();}
+        if(!waterOpticalDraw_.empty()) {
+            waterEffects_.begin(false);waterEffects_.seaDetailArray(sizeof(WaterDrawVertex),&waterOpticalDraw_.front().whitecap);
+            draw(waterOpticalDraw_);waterEffects_.end();
+        }
         glPopClientAttrib();
         const auto& last=waterOpticalDraw_.empty() ? triangles.back() : waterOpticalDraw_.back();
         glColor4f(last.color.r,last.color.g,last.color.b,last.alpha);
@@ -1704,7 +1730,7 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(40,261,"OCEAN / WIND AND WAVES",mint);
         text(40,283,"HS "+fixed(simulation.motion.significantHeight(),2)+" m   FLOW "+fixed(length(liquid.current),3)+" m/s",white);
         text(40,305,"WIND10 "+fixed(length(simulation.motion.forcingWind()),1)+" m/s "+(simulation.motion.windExperiment() ? "[EXPERIMENT]" : "[ESTIMATE]"),white);
-        text(40,327,"N wind: natural / 8 / 16 m/s",white);
+        text(40,327,"N wind: natural / 8 / 16 / 32 m/s",white);
         text(40,351,"U current tracers / ESC settings",muted);
     } else if(water.enabled() && water.sample(explorer.up()).available) {
         const auto ground=water.sample(explorer.up());

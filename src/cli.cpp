@@ -419,6 +419,7 @@ int main(int argc, char** argv) {
                 const auto liquid=planet::liquidAt(world,&simulation.water,&simulation.motion,location);
                 std::cout << ",\n  \"water_motion\": {\n    \"wind_10m_m_s\": " << planet::length(simulation.motion.forcingWind())
                           << ",\n    \"significant_wave_height_m\": " << simulation.motion.significantHeight()
+                          << ",\n    \"mean_wave_period_s\": " << simulation.motion.meanWavePeriod()
                           << ",\n    \"surface_elevation_m\": " << liquid.level << ",\n    \"water_depth_m\": " << liquid.depth
                           << ",\n    \"current_east_m_s\": " << planet::dot(liquid.current,planet::east(location))
                           << ",\n    \"current_north_m_s\": " << planet::dot(liquid.current,planet::north(location)) << "\n  }";

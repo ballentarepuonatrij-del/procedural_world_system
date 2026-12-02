@@ -33,6 +33,19 @@ void registerStateTests() {
         require(encodeState(copy->world,copy->explorer,copy->simulation,copy->session,3)==bytes,"Snow budgets, cache, drifting and animal decisions are retained");
         require(copy->simulation.water.snow.experiment()==SnowExperiment::Blizzard && !copy->simulation.fauna.herds().empty(),"Experiments and herd membership retained");
     });
+    test("state","Saving and resuming a storm retains swell, chop and directional exposure",[] {
+        Config c;c.seaLevel=300;World world(c);world.modules().set(Module::Terrain,false);
+        Explorer explorer(world);const auto p=explorer.up();SessionState session;Simulation sim(world,p,session.seconds,35);
+        sim.motion.advanceClock(85.3);sim.motion.setWindExperiment(8);sim.motion.step(world,sim.weather,20);
+        auto copy=decodeState(encodeState(world,explorer,sim,session,19));
+        for(int i=0;i<4;++i) {
+            near(copy->simulation.motion.significantHeight(),sim.motion.significantHeight(),0,"Saved spectral energy");
+            near(copy->simulation.motion.meanWavePeriod(),sim.motion.meanWavePeriod(),0,"Saved period");
+            const auto q=normalized(p+east(p)*(.00002*i));const auto a=sim.motion.waves(q,300),b=copy->simulation.motion.waves(q,300);
+            near(a.height,b.height,0,"Long-wave phase and crest profile");near(a.whitecap,b.whitecap,0,"Foam resumes at the same crest");
+            sim.advance(world,p,3);copy->simulation.advance(copy->world,p,3);
+        }
+    });
     test("state","Disabled modules and nondefault seed are restored",[] {
         Config c;c.seed=119;World w(c);for(unsigned i=0;i<moduleCount;++i)w.modules().set(static_cast<Module>(i),false);
         Explorer e(w);Simulation s(w,e.up(),0);SessionState session;session.seconds=0;

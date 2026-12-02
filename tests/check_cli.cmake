@@ -283,10 +283,11 @@ if(NOT storm_result EQUAL 0)
 endif()
 string(JSON storm_wind GET "${storm_output}" water_motion wind_10m_m_s)
 string(JSON storm_waves GET "${storm_output}" water_motion significant_wave_height_m)
+string(JSON storm_period GET "${storm_output}" water_motion mean_wave_period_s)
 string(JSON storm_rain GET "${storm_output}" weather rain_mm_h)
 string(JSON storm_residual GET "${storm_output}" weather budget_error_kg)
 string(JSON systems LENGTH "${storm_output}" global_weather systems)
-if(storm_wind LESS 33 OR storm_waves LESS 0.1 OR storm_rain LESS_EQUAL 0 OR systems LESS 3 OR
+if(storm_wind LESS 33 OR storm_waves LESS 8 OR storm_period LESS 8 OR storm_rain LESS_EQUAL 0 OR systems LESS 3 OR
    storm_residual LESS -0.001 OR storm_residual GREATER 0.001)
     message(FATAL_ERROR "Global storm is not coupled to local conditions: ${storm_output}")
 endif()

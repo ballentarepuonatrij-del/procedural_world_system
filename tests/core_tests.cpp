@@ -1181,6 +1181,57 @@ void registerTests() {
         const double before=sim.motion.waves(p,30).height;sim.advance(w,p,0.3);
         require(std::abs(before-sim.motion.waves(p,30).height)>0.001,"Wave geometry propagates between 2 s weather steps");
     });
+    test("water_motion","Ocean storms develop long moving crests and whitecaps while inland water stays sheltered",[] {
+        Config c;c.seaLevel=300;World w(c);w.modules().set(Module::Terrain,false);const Vec3 p{1,0,0};
+        Weather weather(w,p,0);
+        const auto sea=[&](double wind) {WaterMotion motion(w,p);motion.setWindExperiment(wind);motion.synchronize(w,weather,p);return motion;};
+        auto gale=sea(35);const auto breeze=sea(8),calm=sea(0);
+        const double hs=gale.significantHeight();
+        require(hs>10 && hs<18 && breeze.significantHeight()<2.5,"Open fetch produces metre-scale waves in a breeze and double-digit storm seas");
+        require(gale.meanWavePeriod()>10 && gale.meanWavePeriod()>2*breeze.meanWavePeriod(),"Large storm waves have a longer period");
+        require(calm.significantHeight()==0 && calm.waves(p,100).whitecap==0,"A calm initial sea has no whitecaps");
+        double highest=-100,lowest=100,coarse=0,foam=0,quietWater=0;
+        for(int i=0;i<200;++i) {
+            const auto q=normalized(p+(east(p)*(i*21)+north(p)*((i%13)*15))/c.radius);
+            const auto wave=gale.waves(q,250);
+            highest=std::max(highest,wave.height);lowest=std::min(lowest,wave.height);
+            coarse=std::max(coarse,std::abs(gale.waves(q,250,true,96).height));
+            foam=std::max(foam,wave.whitecap);
+            const auto inland=gale.waves(q,200,false);quietWater=std::max(quietWater,std::abs(inland.height));
+            require(inland.whitecap==0 && std::abs(gale.waves(q,.08).height)<=.028000001,"Lakes have no ocean breakers and shallow troughs clear the bed");
+            require(wave.whitecap>=0 && wave.whitecap<=1 && (wave.height>0 || wave.whitecap==0),"Foam follows the crests");
+            const auto e=east(q);const double h=.02/c.radius;
+            const double derivative=(gale.waves(normalized(q+e*h),250).height-gale.waves(normalized(q-e*h),250).height)/.04;
+            near(dot(wave.gradient,e),derivative,4e-5,"Crest lighting follows the displaced surface");
+            gale.advanceClock(.19);
+        }
+        require(highest-lowest>hs && coarse>2 && foam>.6,"Large crests are visible at coarser mesh spacings and produce whitecaps");
+        require(quietWater<=.14,"Ocean swell cannot leak into a nearby freshwater basin");
+        const auto q=normalized(p+east(p)*(5100/c.radius));
+        auto velocityCheck=gale;
+        const double speed=gale.waves(q,250).verticalSpeed;
+        velocityCheck.advanceClock(.0001);
+        near((velocityCheck.waves(q,250).height-gale.waves(q,250).height)/.0001,speed,.003,"Vertical orbital speed follows the moving waterline");
+        const auto before=gale.waves(q,250);
+        gale.synchronize(w,weather,q);
+        near(gale.waves(q,250).height,before.height,1e-8,"Recentering a moving observer preserves the phase at the new anchor");
+    });
+    test("water_motion","A surface swimmer follows storm swell and settles on a paused waterline",[] {
+        Config c;c.seaLevel=300;World w(c);w.modules().set(Module::Terrain,false);w.modules().set(Module::Ice,false);
+        const Vec3 p{1,0,0};Explorer swimmer(w);Simulation sim(w,p,0,35);swimmer.teleport(w,p,&sim.water);
+        double low=1e9,high=-1e9;
+        for(int i=0;i<1200;++i) {
+            sim.motion.advanceClock(.05);swimmer.update(w,{},.05,&sim.water,&sim.motion);
+            if(i<100) continue;
+            const auto surface=liquidAt(w,&sim.water,&sim.motion,swimmer.up());
+            require(std::abs(swimmer.altitude()-surface.level)<2.5,"Swimmer stays close to the moving surface");
+            low=std::min(low,swimmer.altitude());high=std::max(high,swimmer.altitude());
+        }
+        require(high-low>5,"Swell carries the swimmer through several vertical metres");
+        for(int i=0;i<250;++i) swimmer.update(w,{},.05,&sim.water,&sim.motion,nullptr,false);
+        const auto still=liquidAt(w,&sim.water,&sim.motion,swimmer.up());
+        near(swimmer.altitude()-still.level,Explorer::eyeHeight*(1-1/1.14),.08,"Paused waves exert no orbital velocity");
+    });
     test("water_motion","Swimmer floats dives resurfaces and respects the seabed",[] {
         Config c;c.seaLevel=20;World w(c);w.modules().set(Module::Terrain,false);Simulation sim(w,{1,0,0},0,0);Explorer e(w);e.teleport(w,{1,0,0},&sim.water);
         for(int i=0;i<100;++i)e.update(w,{},0.1,&sim.water,&sim.motion);

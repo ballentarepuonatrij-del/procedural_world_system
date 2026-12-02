@@ -43,22 +43,117 @@ Vec3 WaterMotion::windAt(const Weather& weather,Vec3 p) const {
     // is a surface-wind approximation, not a resolved boundary-layer profile.
     return weather.sample(p).velocity*0.7;
 }
-std::array<double,24> WaterMotion::targets(Vec3 wind) const {
-    std::array<double,24> result{}; const double speed=length(wind);
-    if(speed<0.1) return result;
-    // Fetch-limited SMB growth curves; discrete directional variance spectrum.
-    const double fetchStar=config_.gravity*fetch_/(speed*speed);
-    const double hs=0.283*speed*speed/config_.gravity*std::tanh(0.0125*std::pow(fetchStar,0.42));
-    const double period=7.54*speed/config_.gravity*std::tanh(0.077*std::pow(fetchStar,0.25));
-    const double peak=config_.gravity*period*period/tau;
-    double total=0;
-    for(std::size_t i=0;i<waves_.size();++i) {
-        const auto& wave=waves_[i];
-        const double alignment=std::max(0.0,dot(wave.direction,wind)/speed);
-        const double spectral=std::exp(-0.5*std::pow(std::log((tau/wave.k)/std::max(1.0,peak))/0.7,2));
-        result[i]=std::pow(alignment,8)*spectral; total+=result[i];
+namespace {
+unsigned fetchGeometry(const World& world) {
+    unsigned geometry=0;
+    for(auto module:{Module::Ocean,Module::Terrain,Module::Landforms,Module::InlandWaters})
+        geometry=2*geometry+static_cast<unsigned>(world.modules().enabled(module));
+    return geometry;
+}
+}
+void WaterMotion::surveyFetch(const World& world) {
+    fetchGeometry_=fetchGeometry(world);fetch_.fill(0);
+    if(!world.modules().enabled(Module::Ocean)) return;
+    const auto terrain=world.relief(anchor_);
+    if(terrain.inland || terrain.elevation>config_.seaLevel+350) return;
+    const bool wet=terrain.elevation<config_.seaLevel;
+    const double limit=std::min(480000.,config_.radius*.45);
+    bool marine=wet;
+    const auto trace=[&](double angle) {
+        const auto axis=-(east_*std::cos(angle)+north_*std::sin(angle));
+        const auto seaAt=[&](double distance) {
+            const double arc=distance/config_.radius;
+            const auto bed=world.relief(anchor_*std::cos(arc)+axis*std::sin(arc));
+            return !bed.inland && bed.elevation<config_.seaLevel;
+        };
+        double start=0;
+        if(!wet) {
+            // Rays towards the neighbouring water start at that shore. A
+            // single nearest point can select the back of a spit for every direction.
+            for(double r:{16.,32.,64.,100.,160.,250.,400.,650.,1000.,1800.})
+                if(r<limit && seaAt(r)) {start=r;marine=true;break;}
+            if(start==0) return 1.;
+        }
+        double last=0;
+        for(double r=24;;r*=1.45) {
+            const double next=std::min(r,limit);
+            if(!seaAt(start+next)) {
+                double lo=last,hi=next;
+                for(int j=0;j<4;++j) {const double mid=(lo+hi)*.5;if(seaAt(start+mid)) lo=mid;else hi=mid;}
+                return std::max(1.,(lo+hi)*.5);
+            }
+            if(next>=limit) return limit;
+            last=next;
+        }
+    };
+    for(std::size_t d=0;d<directions;++d) {
+        const double angle=tau*static_cast<double>(d)/directions;
+        const double halfSector=tau/(3*directions);
+        const double center=trace(angle),left=trace(angle-halfSector),right=trace(angle+halfSector);
+        fetch_[d]=(.5*center+.25*left+.25*right);
     }
-    for(auto& value:result) value=total>0 ? value/total*hs*hs/16 : 0;
+    if(!marine) fetch_.fill(0);
+}
+void WaterMotion::initializeBands(double depth) {
+    const bool sea=fetch_[0]>0;
+    for(std::size_t d=0;d<directions;++d) for(std::size_t b=0;b<waveBands.size();++b) {
+        const auto i=d*waveBands.size()+b;
+        const auto id=config_.seed+8917+d*3+b+(b>=3 ? 91117 : 0);
+        const double angle=tau*static_cast<double>(d)/directions+.30*(randomUnit(id+7811)-.5);
+        const double k=tau/waveBands[b];
+        waves_[i]={east_*std::cos(angle)+north_*std::sin(angle),k,
+            waveFrequency(k,sea ? 1000. : std::max(5.,depth),config_.gravity),tau*randomUnit(id),0};
+    }
+}
+std::array<double,WaterMotion::count> WaterMotion::targets(Vec3 wind) const {
+    std::array<double,count> result{};
+    const double speed=length(wind);
+    if(speed<.1) return result;
+    const bool sea=fetch_[0]>0;
+    const auto windDir=wind/speed;
+    std::array<double,directions> alignment{},swellSpread{};
+    std::size_t swellDir=0;double best=-1,windSum=0,swellSum=0;
+    for(std::size_t d=0;d<directions;++d) {
+        const double angle=tau*static_cast<double>(d)/directions;
+        const auto axis=east_*std::cos(angle)+north_*std::sin(angle);
+        const double cosine=std::max(0.,dot(axis,windDir));
+        alignment[d]=std::pow(cosine,6);windSum+=alignment[d];
+        const double exposure=fetch_[d]*(.55+.45*cosine);
+        if(exposure>best) {best=exposure;swellDir=d;}
+    }
+    // A developed storm also sends long swell into exposed shores with a
+    // locally offshore wind. Land cuts off both wind sea and incoming swell.
+    const double swell=sea ? .24*smoothstep(9.,28.,speed) : 0;
+    for(std::size_t d=0;d<directions;++d) {
+        const double angle=tau*(static_cast<double>(d)-static_cast<double>(swellDir))/directions;
+        swellSpread[d]=std::pow(std::max(0.,std::cos(angle)),6);swellSum+=swellSpread[d];
+    }
+    for(std::size_t d=0;d<directions;++d) {
+        const double share=mix(alignment[d]/windSum,swellSpread[d]/swellSum,swell);
+        if(share<1e-10) continue;
+        const double fetchStar=config_.gravity*(sea ? fetch_[d] : 40.)/(speed*speed);
+        const double hs=std::min(22.,.283*speed*speed/config_.gravity*std::tanh(.0125*std::pow(fetchStar,.42)));
+        const double period=7.54*speed/config_.gravity*std::tanh(.077*std::pow(fetchStar,.25));
+        const double peak=std::max(1.,config_.gravity*period*period/tau);
+        std::array<double,waveBands.size()> chop{};
+        const double chopPeak=clamp(.19*peak,8.,58.);
+        const double chopShare=sea ? .065*smoothstep(22.,110.,peak)*std::min(1.,std::pow(12./std::max(hs,1.),2)) : 0;
+        double total=0,chopTotal=0;
+        for(std::size_t b=0;b<waveBands.size();++b) {
+            auto& variance=result[d*waveBands.size()+b];
+            const double ratio=waveBands[b]/peak,offset=std::log(ratio)/.65;
+            variance=std::exp(-.5*offset*offset);
+            if(sea && ratio<1.) variance=std::max(variance,.75*ratio*ratio);
+            const double shortOffset=std::log(waveBands[b]/chopPeak)/.58;
+            chop[b]=std::exp(-.5*shortOffset*shortOffset);
+            total+=variance;chopTotal+=chop[b];
+        }
+        const double energy=share*hs*hs/16;
+        for(std::size_t b=0;b<waveBands.size();++b) {
+            auto& variance=result[d*waveBands.size()+b];
+            variance=energy*mix(variance/total,chop[b]/chopTotal,chopShare);
+        }
+    }
     return result;
 }
 void WaterMotion::synchronize(const World& world,const Weather& weather,Vec3 observer) {
@@ -67,32 +162,30 @@ void WaterMotion::synchronize(const World& world,const Weather& weather,Vec3 obs
     globalFlow_=enabled_ && world.modules().enabled(Module::Ocean) && world.modules().enabled(Module::Wind) && !experiment_;
     if(globalFlow_) circulation_=world.waterNetwork();
     observer=normalized(observer);
-    const bool moved=length(observer-anchor_)*config_.radius>5000;
-    if(!initialized_ || moved) {
-        anchor_=observer; east_=east(anchor_); north_=north(anchor_);
-        const double depth=config_.seaLevel-world.elevation(anchor_);
-        oceanHere_=world.modules().enabled(Module::Ocean) && depth>-30;
-        mixedDepth_=clamp(depth,1.0,15.0); current_={};
-        // Local incoming wave field at a representative depth. Shore amplitudes
-        // are limited separately; no refraction or global wave transport is solved.
-        const double referenceDepth=std::max(5.0,depth);
-        fetch_=oceanHere_ ? 5000 : 40;
-        const Vec3 forcing=windAt(weather,anchor_);
-        if(oceanHere_ && length(forcing)>0.1) for(double distance=100;distance<=5000;distance+=100) {
-            const auto p=normalized(anchor_-normalized(forcing)*(distance/config_.radius));
-            if(world.elevation(p)>config_.seaLevel) { fetch_=distance; break; }
+    const double travel=length(observer-anchor_)*config_.radius;
+    const double depth=config_.seaLevel-world.elevation(observer);
+    // Refresh on approach to the coast, including a walk from an inland domain.
+    if(!initialized_ || travel>5000 || fetchGeometry(world)!=fetchGeometry_ || (fetch_[0]==0 && depth>-30 && travel>600)) {
+        const bool continuous=initialized_ && travel<16000;
+        const auto oldAnchor=anchor_;const auto previous=waves_;
+        anchor_=observer;east_=east(anchor_);north_=north(anchor_);
+        surveyFetch(world);
+        initializeBands(depth);
+        mixedDepth_=clamp(depth,1.,15.);
+        if(continuous) {
+            for(std::size_t i=0;i<count;++i) {
+                auto& w=waves_[i];const auto& old=previous[i];
+                w.phase=std::remainder(old.phase+old.k*dot((observer-oldAnchor)*config_.radius,old.direction)+(w.omega-old.omega)*time_,tau);
+                w.variance=old.variance;
+            }
+        } else {
+            current_={};
+            const auto spectrum=targets(windAt(weather,anchor_));
+            for(std::size_t i=0;i<count;++i) waves_[i].variance=spectrum[i];
         }
-        for(std::size_t i=0;i<waves_.size();++i) {
-            const double angle=tau*static_cast<double>(i/3)/8;
-            const double wavelength=std::array<double,3>{8,24,72}[i%3];
-            waves_[i]={east_*std::cos(angle)+north_*std::sin(angle),tau/wavelength,
-                waveFrequency(tau/wavelength,referenceDepth,config_.gravity),tau*randomUnit(config_.seed+8917+i),0};
-        }
-        const auto spectrum=targets(forcing);
-        for(std::size_t i=0;i<waves_.size();++i) waves_[i].variance=spectrum[i];
-        initialized_=true;
+        initialized_=true;prepareSurface();
     }
-    oceanHere_=world.modules().enabled(Module::Ocean) && config_.seaLevel-world.elevation(observer)>-30;
+    oceanHere_=fetch_[0]>0 && depth>-30;
     wind_=windAt(weather,observer);
     if(probes_.empty()) probes_.resize(160);
     for(std::size_t i=0;i<probes_.size();++i) if(length(probes_[i]-observer)*config_.radius>250) {
@@ -103,7 +196,7 @@ void WaterMotion::synchronize(const World& world,const Weather& weather,Vec3 obs
 }
 void WaterMotion::advanceClock(double seconds) {
     if(!std::isfinite(seconds) || seconds<0 || seconds>86400) throw std::invalid_argument("Invalid wave clock step");
-    if(enabled_) time_+=seconds;
+    if(enabled_ && seconds>0) {time_+=seconds;prepareSurface();}
 }
 void WaterMotion::step(const World& world,const Weather& weather,double seconds) {
     if(!std::isfinite(seconds) || seconds<0 || seconds>120) throw std::invalid_argument("Invalid water motion step");
@@ -117,24 +210,65 @@ void WaterMotion::step(const World& world,const Weather& weather,double seconds)
     const auto spectrum=targets(wind_);
     for(std::size_t i=0;i<waves_.size();++i) {
         auto& energy=waves_[i].variance;
-        const double rate=1-std::exp(-seconds/(spectrum[i]>energy ? 180 : 900));
+        const double longBand=smoothstep(12.,300.,waveBands[i%waveBands.size()]);
+        const double adjustment=spectrum[i]>energy ? mix(65.,240.,longBand) : mix(360.,1020.,longBand);
+        const double rate=-std::expm1(-seconds/adjustment);
         energy=mix(energy,spectrum[i],rate);
     }
+    prepareSurface();
     (void)world;
 }
-WaveSurface WaterMotion::waves(Vec3 p,double depth,bool ocean,double minimumWavelength) const {
-    if(!enabled_ || depth<=0 || !initialized_ || minimumWavelength>=72) return {};
-    double bound=0; for(const auto& w:waves_) bound+=std::sqrt(2*w.variance)*(ocean ? 1.0 : (w.k>0.2 ? 0.2 : 0));
-    if(bound<1e-12) return {};
-    const double scale=std::min(1.0,0.35*depth/bound);
-    WaveSurface result; const Vec3 point=(p-anchor_)*config_.radius;
+void WaterMotion::prepareSurface() {
+    double variance=0,frequencyMoment=0,waveNumberMoment=0;
     for(const auto& w:waves_) {
-        if(w.variance<1e-18 || tau/w.k<=minimumWavelength) continue;
-        const double resolved=minimumWavelength>0 ? smoothstep(minimumWavelength,minimumWavelength*2,tau/w.k) : 1;
-        const double a=std::sqrt(2*w.variance)*scale*(ocean ? 1.0 : (w.k>0.2 ? 0.2 : 0))*resolved;
-        const double phase=w.k*dot(point,w.direction)-w.omega*time_+w.phase;
-        result.height+=a*std::cos(phase);
-        result.gradient+=w.direction*(-a*w.k*std::sin(phase));
+        variance+=w.variance;frequencyMoment+=w.omega*w.variance;waveNumberMoment+=w.k*w.variance;
+    }
+    meanPeriod_=frequencyMoment>0 ? tau*variance/frequencyMoment : 0;
+    orbitalK_=variance>0 ? waveNumberMoment/variance : 0;
+    height_=4*std::sqrt(variance);amplitudeBound_=0;double inlandBound=0;
+    for(auto& band:surface_) band.size=0;
+    for(std::size_t i=0;i<count;++i) {
+        const auto& w=waves_[i];if(w.variance<=std::max(1e-18,variance*1e-8)) continue;
+        const double a=std::sqrt(2*w.variance);
+        const double harmonic=std::min(.15,.5*w.k*a);
+        auto& band=surface_[i%waveBands.size()];
+        band.terms[band.size++]={w.direction*w.k,std::remainder(w.phase-w.omega*time_,tau),a,harmonic,w.omega};
+        amplitudeBound_+=a*(1+harmonic);
+        if(w.k>.2) inlandBound+=a;
+    }
+    inlandScale_=inlandBound>0 ? std::min(.2,.14/inlandBound) : 0;
+}
+WaveSurface WaterMotion::waves(Vec3 up,double depth,bool ocean,double minimumWavelength) const {
+    if(!enabled_ || !initialized_ || depth<=0 || height_==0 || minimumWavelength>=waveBands.back()) return {};
+    WaveSurface result;const Vec3 point=(up-anchor_)*config_.radius;
+    for(std::size_t b=0;b<waveBands.size();++b) {
+        const double wavelength=waveBands[b];
+        if(wavelength<=minimumWavelength || (!ocean && tau/wavelength<=.2)) continue;
+        const double resolved=minimumWavelength>0 && wavelength<2*minimumWavelength ? smoothstep(minimumWavelength,2*minimumWavelength,wavelength) : 1;
+        const double factor=resolved*(ocean ? 1. : inlandScale_);
+        const auto& band=surface_[b];
+        for(std::size_t j=0;j<band.size;++j) {
+            const auto& w=band.terms[j];const double angle=dot(point,w.waveVector)+w.phase;
+            const double c=std::cos(angle),s=std::sin(angle),a=w.amplitude*factor;
+            // Bound second harmonic sharpens crests and broadens troughs; its spatial mean is zero.
+            const double h=ocean ? w.harmonic*resolved : 0;
+            result.height+=a*(c+h*(2*c*c-1));
+            const double slope=a*s*(1+4*h*c);
+            result.gradient+=w.waveVector*(-slope);
+            result.verticalSpeed+=w.omega*slope;
+        }
+    }
+    const double limit=.35*depth,excess=std::abs(result.height)-.60*limit;
+    if(excess>0) {
+        // Depth-limited breaking affects only the largest individual crests and troughs.
+        const double shoulder=.40*limit,remaining=shoulder/(shoulder+excess);
+        result.height=std::copysign(limit-shoulder*remaining,result.height);
+        result.gradient=result.gradient*(remaining*remaining);result.verticalSpeed*=remaining*remaining;
+    }
+    if(ocean && height_>.65 && result.height>0) {
+        const double crest=result.height/std::min(height_,.70*depth);
+        const double breaking=std::max(smoothstep(.12,.43,crest),.85*smoothstep(.15,.31,result.height/depth));
+        result.whitecap=smoothstep(.65,5.,height_)*breaking*(1-smoothstep(100.,300.,minimumWavelength));
     }
     return result;
 }
@@ -144,10 +278,10 @@ ShoreWaves WaterMotion::shoreWaves() const {
     shore.origin=anchor_;shore.east=east_;shore.north=north_;shore.radius=config_.radius;
     double total=0;
     for(std::size_t i=0;i<waves_.size();++i) {
-        shore.bands[i%3].weight+=waves_[i].variance;
+        shore.bands[i%waveBands.size()].weight+=waves_[i].variance;
         total+=waves_[i].variance;
     }
-    if(total<=1e-14) return shore;
+    if(total<=0) return shore;
     shore.height=4*std::sqrt(total);
     for(std::size_t i=0;i<shore.bands.size();++i) {
         auto& b=shore.bands[i];const auto& wave=waves_[i];
@@ -158,10 +292,11 @@ ShoreWaves WaterMotion::shoreWaves() const {
     return shore;
 }
 SwashSample ShoreWaves::sample(Vec3 up,double depth,bool ocean,double distance,double open,double spacing,double sill) const {
-    if(height<=0 || open<=0 || distance>=reach || spacing>=28) return {};
+    const double runout=ocean ? mix(18.,reach,smoothstep(2.,12.,height)) : 18.;
+    if(height<=0 || open<=0 || distance>=runout || spacing>=28) return {};
     const double excursion=amplitude(height,ocean);
     const double blend=(1-smoothstep(.20+excursion,1.0+2*excursion,depth))*
-        (1-smoothstep(reach*.55,reach,distance))*(1-smoothstep(8.,28.,spacing));
+        (1-smoothstep(runout*.55,runout,distance))*(1-smoothstep(8.,28.,spacing));
     if(blend<=0) return {};
     const auto offset=(up-origin)*radius;
     const double x=dot(offset,east),z=dot(offset,north);
@@ -193,18 +328,6 @@ Vec3 WaterMotion::current(Vec3 p,double belowSurface) const {
     if(globalFlow_ && circulation_) flow+=circulation_->oceanCurrent(p,belowSurface);
     return flow-p*dot(flow,p);
 }
-double WaterMotion::significantHeight() const {
-    double variance=0; if(enabled_) for(const auto& w:waves_) variance+=w.variance;
-    return 4*std::sqrt(variance);
-}
-double WaterMotion::meanWavePeriod() const {
-    double variance=0,firstMoment=0;
-    if(enabled_) for(const auto& wave:waves_) {
-        variance+=wave.variance;
-        firstMoment+=wave.variance*wave.omega;
-    }
-    return firstMoment>0 ? tau*variance/firstMoment : 0;
-}
 LiquidSample liquidAt(const World& world,const Hydrology* water,const WaterMotion* motion,Vec3 p) {
     p=normalized(p);const auto terrain=world.relief(p);LiquidSample liquid; liquid.bed=water ? water->ground(world,p,terrain.elevation) : terrain.elevation;
     if(const auto cave=world.caveSite(p);cave && cave->coastal) {
@@ -230,7 +353,10 @@ LiquidSample liquidAt(const World& world,const Hydrology* water,const WaterMotio
     if(liquid.present) {
         const double depth=std::max(0.,liquid.level-liquid.bed);
         if(water) liquid.ice=water->iceAt(p,depth,liquid.level,liquid.ocean,liquid.river ? river.speed : 0);
-        const double displacement=motion && !liquid.river ? motion->waves(p,depth,liquid.ocean).height*liquid.ice.waveFactor() : 0;
+        const auto wave=motion && !liquid.river ? motion->waves(p,depth,liquid.ocean) : WaveSurface{};
+        const double displacement=wave.height*liquid.ice.waveFactor();
+        liquid.surfaceVerticalSpeed=wave.verticalSpeed*liquid.ice.waveFactor();
+        liquid.orbitalWaveNumber=motion ? motion->orbitalWaveNumber() : 0;
         liquid.surfaceLevel=liquid.level+displacement+liquid.ice.freeboard;
         liquid.level+=displacement-liquid.ice.submerged*liquid.ice.cover;
         liquid.current=liquid.current*(1-.85*liquid.ice.cover);

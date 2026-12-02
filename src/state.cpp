@@ -11,6 +11,7 @@
 namespace planet {
 namespace {
 // Increment the format version in both readers and writer when changing field order, types or module count.
+constexpr std::uint32_t currentVersion=3;
 constexpr std::size_t maximumFile=64*1024*1024,maximumAllocation=128*1024*1024,headerSize=28;
 constexpr std::array<unsigned char,8> magic{'P','L','S','T','A','T','E',0};
 void check(bool value,const char* message) {if(!value) throw std::invalid_argument(message);}
@@ -28,7 +29,7 @@ class StateCodec {
 public:
     class Archive {
     public:
-        bool reading=false;std::uint32_t version=2;std::span<const std::byte> input;std::vector<std::byte> output;
+        bool reading=false;std::uint32_t version=currentVersion;std::span<const std::byte> input;std::vector<std::byte> output;
         std::size_t cursor=0,allocated=0;
         Archive()=default;
         explicit Archive(std::span<const std::byte> bytes):reading(true),input(bytes) {}
@@ -124,8 +125,18 @@ public:
     }
     static void fields(Archive& a,WaterMotion::Component& v) {a(v.direction,v.k,v.omega,v.phase,v.variance);}
     static void fields(Archive& a,WaterMotion& v) {
-        a(v.waves_,v.config_,v.anchor_,v.east_,v.north_,v.wind_,v.current_,v.probes_,v.experiment_,v.time_,v.mixedDepth_,v.fetch_,v.enabled_,v.initialized_,v.oceanHere_,v.globalFlow_);
-        check(v.mixedDepth_>0 && v.fetch_>=0 && (!v.experiment_ || (*v.experiment_>=0 && *v.experiment_<=40)),"Invalid saved water motion");unit(v.anchor_);unit(v.east_);unit(v.north_);
+        if(a.version<3) {
+            std::array<WaterMotion::Component,24> legacy{};double oldFetch=0;
+            a(legacy,v.config_,v.anchor_,v.east_,v.north_,v.wind_,v.current_,v.probes_,v.experiment_,v.time_,v.mixedDepth_,oldFetch,v.enabled_,v.initialized_,v.oceanHere_,v.globalFlow_);
+            v.waves_.fill({});
+            for(std::size_t i=0;i<legacy.size();++i) v.waves_[(i/3)*waveBands.size()+i%3]=legacy[i];
+            check(oldFetch>=0,"Invalid saved fetch");
+        } else {
+            a(v.waves_,v.config_,v.anchor_,v.east_,v.north_,v.wind_,v.current_,v.probes_,v.experiment_,v.time_,v.mixedDepth_,v.fetch_,v.enabled_,v.initialized_,v.oceanHere_,v.globalFlow_,v.fetchGeometry_);
+            for(double f:v.fetch_) check(f>=0 && f<=480000,"Invalid saved directional fetch");
+        }
+        for(const auto& w:v.waves_) check(w.variance>=0,"Invalid saved wave energy");
+        check(v.mixedDepth_>0 && (!v.experiment_ || (*v.experiment_>=0 && *v.experiment_<=40)),"Invalid saved water motion");unit(v.anchor_);unit(v.east_);unit(v.north_);
     }
     static void fields(Archive& a,Flora& v) {a(v.days_,v.rate_,v.epochDay_,v.young_);check(v.days_>=0 && v.rate_>=1 && v.rate_<=2592000,"Invalid saved plant clock");}
     static void fields(Archive& a,DeerHabitat& v) {a(v.id,v.home,v.bank,v.water,v.outward);}
@@ -137,14 +148,14 @@ public:
         check(bytes.size()>=headerSize && bytes.size()<=maximumFile,"Invalid saved file size");
         check(std::memcmp(bytes.data(),magic.data(),magic.size())==0,"Unknown saved file signature");
         Archive h(bytes.subspan(8,headerSize-8));std::uint32_t version=0;std::uint64_t size=0,hash=0;h(version,size,hash);
-        check(version==1 || version==2,"Unsupported saved state version");check(size==bytes.size()-headerSize,"Truncated saved file");if(format)*format=version;
+        check(version>=1 && version<=currentVersion,"Unsupported saved state version");check(size==bytes.size()-headerSize,"Truncated saved file");if(format)*format=version;
         auto data=bytes.subspan(headerSize);check(checksum(data)==hash,"Saved state checksum mismatch");return data;
     }
     static std::vector<std::byte> encode(const World& w,const Explorer& explorer,const Simulation& sim,const SessionState& session,std::uint64_t savedAt) {
         SaveMetadata meta{savedAt,w.config().seed,degrees(latitude(explorer.up())),degrees(longitude(explorer.up())),session.seconds};
         auto config=w.config();auto modules=w.modules();auto e=explorer;auto simulation=sim;auto v=session;
         Archive body;body(meta,config,modules,v,e,simulation);
-        Archive header;std::uint32_t version=2;std::uint64_t size=body.output.size(),hash=checksum(body.output);header(version,size,hash);
+        Archive header;std::uint32_t version=currentVersion;std::uint64_t size=body.output.size(),hash=checksum(body.output);header(version,size,hash);
         std::vector<std::byte> bytes;for(auto b:magic)bytes.push_back(static_cast<std::byte>(b));bytes.insert(bytes.end(),header.output.begin(),header.output.end());bytes.insert(bytes.end(),body.output.begin(),body.output.end());
         check(bytes.size()<=maximumFile,"Saved file exceeds size limit");return bytes;
     }
@@ -155,6 +166,18 @@ public:
         state->session=session;state->metadata=meta;a(state->explorer,state->simulation);check(a.cursor==a.input.size(),"Unexpected trailing save data");
         const auto p=state->explorer.up();check(std::abs(degrees(latitude(p))-meta.latitude)<1e-7 && std::abs(degrees(longitude(p))-meta.longitude)<1e-7,"Inconsistent saved observer");
         state->simulation.motion.circulation_=state->simulation.motion.globalFlow_ ? state->world.waterNetwork() : nullptr;
+        auto& motion=state->simulation.motion;
+        if(format<3 && motion.initialized_) {
+            const auto saved=motion.waves_;
+            motion.surveyFetch(state->world);
+            motion.initializeBands(config.seaLevel-state->world.elevation(motion.anchor_));
+            for(std::size_t i=0;i<motion.waves_.size();++i) if(i%waveBands.size()<3) {
+                auto& w=motion.waves_[i];const auto& old=saved[i];
+                w.direction=old.direction;w.variance=old.variance;
+                w.phase=std::remainder(old.phase+(w.omega-old.omega)*motion.time_,tau);
+            }
+        }
+        motion.prepareSurface();
         if(format==1) state->simulation.water.restoreLegacyIce(state->world);
         state->simulation.water.restoreRiverGeometry(state->world);
         return state;
@@ -188,7 +211,7 @@ std::optional<SaveMetadata> readSaveMetadata(const std::filesystem::path& path) 
             std::array<std::byte,headerSize+40> bytes{};std::ifstream in(p,std::ios::binary);in.read(reinterpret_cast<char*>(bytes.data()),bytes.size());
             if(!in || std::memcmp(bytes.data(),magic.data(),8)!=0)return {};
             StateCodec::Archive h(std::span<const std::byte>(bytes).subspan(8,20));std::uint32_t version=0;std::uint64_t size=0,hash=0;h(version,size,hash);
-            if((version!=1 && version!=2) || size!=std::filesystem::file_size(p)-headerSize)return {};
+            if((version<1 || version>currentVersion) || size!=std::filesystem::file_size(p)-headerSize)return {};
             StateCodec::Archive a(std::span<const std::byte>(bytes).subspan(headerSize));SaveMetadata meta;a(meta);return meta;
         } catch(const std::exception&) {return {};}
     };

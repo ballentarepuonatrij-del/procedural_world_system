@@ -68,7 +68,7 @@ public:
     Renderer& operator=(const Renderer&) = delete;
     void clockChanged() {++terrainEpoch_;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;}
     void invalidate() {explorerPainter_.reset();distantClouds_.invalidate(); dirty_=true;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;materials_.invalidate();waterSurface_.invalidate();grassField_.clear();foliageField_.clear();grassActors_.clear();grassPlayer_.reset();grassWindShort_={};grassWindTall_={};++terrainEpoch_; }
-    void draw(const World& world, const Explorer& explorer, const Simulation& simulation,const ViewState& view);
+    void draw(const World& world, const Explorer& explorer, const Simulation& simulation,const ViewState& view,const LiquidSample& liquid);
     void capture(const std::filesystem::path& path, int width, int height) const;
     std::string device() const;
     std::size_t detailCount() const { return detailCount_; }
@@ -199,7 +199,7 @@ private:
     std::size_t cloudCount_=0;
     std::vector<SurfaceWaterVertex> waterVertices_;
     std::vector<std::array<std::size_t,3>> waterTriangles_;
-    struct WaterDrawVertex { Vec3 position; Color color; float alpha; double depth; std::array<float,4> optics{}; };
+    struct WaterDrawVertex { Vec3 position; Color color; float alpha; double depth; std::array<float,4> optics{}; float whitecap=0,roughness=0; };
     std::vector<WaterDrawVertex> waterFrame_,waterDraw_,waterOpticalDraw_;
     struct WetSandVertex {Vec3 bed;float alpha;};
     std::vector<WetSandVertex> wetSand_;
@@ -207,6 +207,7 @@ private:
     WaterSurfaceCache waterSurface_;
     WaterEffects waterEffects_;
     std::vector<std::size_t> waterActiveTriangles_;
+    std::vector<std::pair<float,std::size_t>> stormDrawOrder_;
     std::vector<unsigned char> waterVisible_,waterOutside_;
     std::size_t waterCount_=0,waterShadedVertices_=0,riverShadedVertices_=0;
     std::uint64_t waterRevision_=0,waterSteps_=0,snowRevision_=0;

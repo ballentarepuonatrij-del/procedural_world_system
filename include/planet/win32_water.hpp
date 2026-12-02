@@ -8,7 +8,8 @@ class WaterEffects {
 public:
     WaterEffects();~WaterEffects();
     void initialize(bool enabled);
-    void prepare(Vec3 anchor,Vec3 eastAxis,Vec3 northAxis,Vec3 hydroAnchor,double radius,double light);
+    void prepare(Vec3 anchor,Vec3 eastAxis,Vec3 northAxis,Vec3 hydroAnchor,double radius,double light,double seconds,Vec3 wind);
+    void seaDetailArray(std::size_t stride,const float* field);
     bool begin(bool river);void end();
     bool programmable() const;
     const char* backend() const;

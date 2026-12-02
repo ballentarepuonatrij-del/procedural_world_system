@@ -1,12 +1,20 @@
-# Скачать PlanetLab 0.36.0
+# Скачать PlanetLab 0.37.0
+
+- [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.37.0-win64.zip)
+- [Исходный код и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.37.0-source.zip)
+- [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+На открытой воде шторм поднимает длинную зыбь с высокими пенящимися гребнями. Нажмите **F2** или запустите `PlanetLab.exe --seed 42 --storm hurricane`. В записи показаны одна песчаная коса при ветре 7 и 35 м/с, затем естественный океанский ураган. [Посмотреть сравнение (MP4)](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.37.0-storm.mp4)
+
+Для сборки распакуйте архив исходников целиком. Импортируйте `.vsconfig` в Visual Studio Installer, откройте `PlanetLab-source/PlanetLab.sln`, выберите **Release | x64** и нажмите **F5**.
+
+## Накат волн 0.36.0
 
 - [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.36.0-win64.zip)
 - [Исходный код и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.36.0-source.zip)
 - [Контрольные суммы SHA-256](SHA256SUMS.txt)
 
 Волна заходит на берег, оставляет неровную кромку пены и при отступлении открывает тёмную полосу мокрого грунта. Нажмите **O**, подойдите к воде и посмотрите вдоль берега. [Посмотреть накат в симуляторе (MP4)](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.36.0-swash.mp4)
-
-Для сборки распакуйте архив исходников целиком. Импортируйте `.vsconfig` в Visual Studio Installer, откройте `PlanetLab-source/PlanetLab.sln`, выберите **Release | x64** и нажмите **F5**.
 
 ## Мягкий плеск на морских берегах 0.35.2
 

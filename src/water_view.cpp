@@ -62,7 +62,7 @@ bool WaterSurfaceCache::update(const World& world,const Hydrology& water,std::sp
     std::priority_queue<Visit,std::vector<Visit>,std::greater<>> front;
     const auto visit=[&](std::size_t index,double distance,double open,double sill) {
         auto& p=points_[index];
-        if(open>.001 && distance<p.shoreDistance) {
+        if(open>.001 && distance<p.shoreDistance && (p.ocean || distance<18)) {
             p.shoreDistance=distance;p.shoreOpen=open;p.shoreSill=std::max(sill,-p.depth);front.emplace(distance,index);
         }
     };
@@ -92,7 +92,7 @@ bool WaterSurfaceCache::update(const World& world,const Hydrology& water,std::sp
         std::vector<int> head(vertices.size(),-1);
         const auto passable=[&](std::size_t i) {
             const auto& p=points_[i];
-            return p.depth>=-ShoreWaves::maxRise(p.ocean) && p.depth<3.3 && (p.depth<=0 || p.ice.waveFactor()>.001);
+            return p.depth>=-ShoreWaves::maxRise(p.ocean) && p.depth<(p.ocean ? 8. : 3.3) && (p.depth<=0 || p.ice.waveFactor()>.001);
         };
         for(const auto& t:triangles) for(unsigned j=0;j<3;++j) {
             const auto a=t[j],b=t[(j+1)%3];

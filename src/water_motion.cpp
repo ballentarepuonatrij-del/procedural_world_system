@@ -44,6 +44,27 @@ Vec3 WaterMotion::windAt(const Weather& weather,Vec3 p) const {
     return weather.sample(p).velocity*0.7;
 }
 namespace {
+struct SinCos {double sine,cosine;};
+SinCos waveSinCos(double angle) {
+    // Sample many neighbouring wave phases per frame. Reduce to a short
+    // arc, then rotate the tabulated unit vector through the residual angle.
+    // At 512 samples the residual is below 0.0123 rad even for negative phases.
+    constexpr unsigned size=512;
+    static const auto circle=[] {
+        std::array<SinCos,size> table{};
+        for(unsigned i=0;i<size;++i) {
+            const double a=tau*i/size;table[i]={std::sin(a),std::cos(a)};
+        }
+        return table;
+    }();
+    if(!(std::abs(angle)<1e7)) return {std::sin(angle),std::cos(angle)};
+    const double bin=angle*(size/tau);
+    const int whole=static_cast<int>(bin);
+    const auto& base=circle[static_cast<unsigned>(whole)&(size-1)];
+    const double arc=(bin-whole)*(tau/size),arc2=arc*arc;
+    const double s=arc*(1+arc2*(-1./6+arc2/120)),c=1+arc2*(-.5+arc2/24);
+    return {base.sine*c+base.cosine*s,base.cosine*c-base.sine*s};
+}
 unsigned fetchGeometry(const World& world) {
     unsigned geometry=0;
     for(auto module:{Module::Ocean,Module::Terrain,Module::Landforms,Module::InlandWaters})
@@ -249,7 +270,7 @@ WaveSurface WaterMotion::waves(Vec3 up,double depth,bool ocean,double minimumWav
         const auto& band=surface_[b];
         for(std::size_t j=0;j<band.size;++j) {
             const auto& w=band.terms[j];const double angle=dot(point,w.waveVector)+w.phase;
-            const double c=std::cos(angle),s=std::sin(angle),a=w.amplitude*factor;
+            const auto [s,c]=waveSinCos(angle);const double a=w.amplitude*factor;
             // Bound second harmonic sharpens crests and broadens troughs; its spatial mean is zero.
             const double h=ocean ? w.harmonic*resolved : 0;
             result.height+=a*(c+h*(2*c*c-1));
@@ -258,7 +279,7 @@ WaveSurface WaterMotion::waves(Vec3 up,double depth,bool ocean,double minimumWav
             result.verticalSpeed+=w.omega*slope;
         }
     }
-    const double limit=.35*depth,excess=std::abs(result.height)-.60*limit;
+    const double limit=depthLimit(depth),excess=std::abs(result.height)-.60*limit;
     if(excess>0) {
         // Depth-limited breaking affects only the largest individual crests and troughs.
         const double shoulder=.40*limit,remaining=shoulder/(shoulder+excess);
@@ -308,7 +329,7 @@ SwashSample ShoreWaves::sample(Vec3 up,double depth,bool ocean,double distance,d
     for(std::size_t i=0;i<bands.size();++i) {
         const auto& b=bands[i];if(b.weight<.0001) continue;
         const double angle=b.phase+phase/(1.+.65*static_cast<double>(i));
-        const double s=std::sin(angle),c=std::cos(angle);
+        const auto [s,c]=waveSinCos(angle);
         level+=b.weight*s;velocity+=b.weight*c;
         previous+=b.weight*(s*b.previousCos-c*b.previousSin);
     }

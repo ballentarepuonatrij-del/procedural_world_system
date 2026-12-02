@@ -375,7 +375,9 @@ public:
         double renderTime=0, longestRender=0;
         constexpr std::array<const char*,20> phaseNames{"navigation","simulation","audio","render","swap","terrain_build","plants_build","shadow_build","shadows","water","rivers","weather","sky","fauna","snow","phenomena","grass","optics","foliage","frame_work"};
         std::array<double,20> phaseTotals{},steadyTotals{},phasePeaks{};
-        std::vector<double> steadyFrames;
+        std::vector<double> steadyFrames,steadyIntervals;
+        Clock::time_point previousPresent{};
+        double intervalTotal=0;
         unsigned steadyCount=0;
         const auto milliseconds=[](Clock::time_point a,Clock::time_point b) {return std::chrono::duration<double,std::milli>(b-a).count();};
         while(running_) {
@@ -433,15 +435,25 @@ public:
             const auto swapStart=Clock::now();
             if(!SwapBuffers(dc_)) throw std::runtime_error("SwapBuffers failed");
             if(!options_.report.empty()) {
+                const auto present=Clock::now();
                 const auto& r=renderer_->timings();
-                std::array<double,20> sample{milliseconds(navigationStart,simulationStart),milliseconds(simulationStart,audioStart),milliseconds(audioStart,renderStart),renderMs,milliseconds(swapStart,Clock::now()),r.terrain,r.plants,r.shadowBuild,r.shadows,r.water,r.rivers,r.weather,r.sky,r.fauna,r.snow,r.phenomena,r.grass,r.optics,r.foliage,0};
+                std::array<double,20> sample{milliseconds(navigationStart,simulationStart),milliseconds(simulationStart,audioStart),milliseconds(audioStart,renderStart),renderMs,milliseconds(swapStart,present),r.terrain,r.plants,r.shadowBuild,r.shadows,r.water,r.rivers,r.weather,r.sky,r.fauna,r.snow,r.phenomena,r.grass,r.optics,r.foliage,0};
                 for(unsigned i=0;i<5;++i) sample.back()+=sample[i];
                 for(std::size_t i=0;i<sample.size();++i) {
                     phaseTotals[i]+=sample[i];if(frames>5) {steadyTotals[i]+=sample[i];phasePeaks[i]=std::max(phasePeaks[i],sample[i]);}
                 }
-                if(frames>5) {++steadyCount;if(steadyFrames.size()<10000) steadyFrames.push_back(sample.back());}
+                if(frames>5) {
+                    ++steadyCount;
+                    const double interval=milliseconds(previousPresent,present);intervalTotal+=interval;
+                    if(steadyFrames.size()<10000) {steadyFrames.push_back(sample.back());steadyIntervals.push_back(interval);}
+                }
+                previousPresent=present;
             }
-            Sleep(8);
+            // Limit cheap frames to the existing 8 ms cadence. Rendering and
+            // buffer presentation already spend the budget on a busy shore.
+            const auto remaining=std::chrono::milliseconds(8)-(Clock::now()-now);
+            if(remaining>=std::chrono::milliseconds(1))
+                Sleep(static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count()));
         }
         autosave();
         audio_->stop();if(!options_.audioCapture.empty()) audio_->saveCapture(options_.audioCapture);
@@ -463,6 +475,9 @@ public:
                 << "\nprofile_" << phaseNames[i] << "_max_ms=" << phasePeaks[i] << '\n';
             if(!steadyFrames.empty()) {
                 std::sort(steadyFrames.begin(),steadyFrames.end());
+                std::sort(steadyIntervals.begin(),steadyIntervals.end());
+                out << "profile_present_interval_ms=" << intervalTotal/steadyCount
+                    << "\nprofile_present_p95_ms=" << steadyIntervals[(steadyIntervals.size()-1)*95/100] << '\n';
                 out << "profile_samples=" << steadyFrames.size() << "\nprofile_frame_p50_ms=" << steadyFrames[steadyFrames.size()/2]
                     << "\nprofile_frame_p95_ms=" << steadyFrames[(steadyFrames.size()-1)*95/100] << "\nprofile_frame_max_ms=" << steadyFrames.back() << '\n';
             }

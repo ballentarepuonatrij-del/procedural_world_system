@@ -1,4 +1,16 @@
 void registerWaterViewTests() {
+    test("water_view","Shore phase matches the sinusoid across quadrants and large offsets",[] {
+        ShoreWaves shore{};shore.height=.4;shore.origin={1,0,0};
+        auto& band=shore.bands[0];band.weight=1;band.previousCos=std::cos(.72);band.previousSin=std::sin(.72);
+        const double amplitude=ShoreWaves::amplitude(shore.height,true);
+        for(double origin:{-2e7,-1e5,-tau,0.,tau,1e5,2e7}) for(int i=-75;i<=75;++i) {
+            const double phase=origin+i*.0191;band.phase=phase;
+            const auto water=shore.sample(shore.origin,0,true,0,1,2);
+            near(water.rise,amplitude*std::sin(phase),2e-9,"Crest and trough keep their phase");
+            near(water.previousRise,amplitude*std::max(std::sin(phase),std::sin(phase-.72)-.10),2e-9,"Retreat uses the previous phase");
+            near(water.foam,.35+.65*smoothstep(-.55,.65,std::cos(phase)),2e-9,"Foam follows phase velocity");
+        }
+    });
     test("water_view","Frustum retains crossing triangles and rejects shared outside planes",[] {
         ViewFrustum view({},Vec3{0,0,-1},Vec3{0,1,0},pi/2,1,1,100);
         require(view.outside({0,0,-10})==0,"Visible point");

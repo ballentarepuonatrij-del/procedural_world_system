@@ -1,4 +1,10 @@
-# Скачать PlanetLab 0.37.0
+# Скачать PlanetLab 0.37.1
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.37.1-win64.zip) · [Исходники и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.37.1-source.zip) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+Обновление ускоряет отрисовку воды на ветреном берегу. Ручной слот открывается на вкладке **Настройки → Сохранения**. Для сборки распакуйте архив исходников целиком, импортируйте `.vsconfig` в Visual Studio Installer и откройте `PlanetLab-source/PlanetLab.sln`. Выберите **Release | x64** и нажмите **F5**. [Сравнение версий на одном сохранении](../docs/PERFORMANCE.md)
+
+## Штормовое море 0.37.0
 
 - [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.37.0-win64.zip)
 - [Исходный код и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.37.0-source.zip)

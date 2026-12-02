@@ -47,6 +47,7 @@ public:
     std::optional<double> windExperiment() const { return experiment_; }
     Vec3 windAt(const Weather& weather,Vec3 unit) const;
     WaveSurface waves(Vec3 unit,double depth,bool ocean=true,double minimumWavelength=0) const;
+    static double depthLimit(double depth) {return .35*std::max(0.,depth);}
     ShoreWaves shoreWaves() const;
     Vec3 current(Vec3 unit,double belowSurface=0) const;
     Vec3 forcingWind() const { return wind_; }

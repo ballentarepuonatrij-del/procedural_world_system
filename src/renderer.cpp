@@ -4,6 +4,7 @@
 #include <array>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -1013,25 +1014,31 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
     const Vec3 origin=anchor_*radius,eye=surfaceEye(explorer,radius);
     const Vec3 sun=keyLight_.direction;
     auto& vertices=waterFrame_;auto& triangles=waterDraw_;
-    vertices.resize(waterVertices_.size());triangles.clear();waterOpticalDraw_.clear();waterActiveTriangles_.clear();wetSand_.clear();
-    previousShoreDepth_.resize(waterVertices_.size());
+    vertices.clear();triangles.clear();waterOpticalDraw_.clear();waterActiveTriangles_.clear();wetSand_.clear();
     waterSurface_.update(world,water,waterVertices_,waterTriangles_,anchor_,east_,north_);
     const auto& surface=waterSurface_.points();
-    waterVisible_.assign(waterVertices_.size(),0);waterOutside_.resize(waterVertices_.size());
+    constexpr GLuint hidden=std::numeric_limits<GLuint>::max();
+    waterVertexIndex_.assign(waterVertices_.size(),hidden);waterOutside_.resize(waterVertices_.size());
     const ViewFrustum frustum(local(eye-origin),local(explorer.forward()),local(explorer.up()),radians(72),
         static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater()),400000);
     // Include the second harmonics and maximum local wash in the culling margin.
     const auto shoreWaves=motion.shoreWaves();
     const double waveBound=motion.displacementBound();
+    const double seaWash=ShoreWaves::amplitude(shoreWaves.height,true),lakeWash=ShoreWaves::amplitude(shoreWaves.height,false);
     const bool wire=view.surfaceStyle==SurfaceStyle::Wireframe;
     const bool stormSea=shoreWaves.height>.8 && !wire;
     if(!wire && world.modules().enabled(Module::Atmosphere)) glEnable(GL_FOG);
-    for(const auto i:waterSurface_.wetVertices()) waterOutside_[i]=frustum.outside(surface[i].base,waveBound);
+    for(const auto i:waterSurface_.wetVertices()) {
+        const auto& p=surface[i];
+        const double wave=std::min(waveBound,WaterMotion::depthLimit(p.depth))*p.ice.waveFactor();
+        const double swash=(p.ocean ? seaWash : lakeWash)*std::min(p.shoreOpen,p.ice.waveFactor());
+        waterOutside_[i]=frustum.outside(p.base,std::max(wave,swash));
+    }
     for(const auto index:waterSurface_.wetTriangles()) {
         const auto& t=waterTriangles_[index];
         if(waterOutside_[t[0]] & waterOutside_[t[1]] & waterOutside_[t[2]]) continue;
         waterActiveTriangles_.push_back(index);
-        for(const auto i:t) waterVisible_[i]=1;
+        for(const auto i:t) waterVertexIndex_[i]=0;
     }
     const bool opticalWater=!wire && waterEffects_.programmable();
     const bool simpleFoam=!wire && !opticalWater;
@@ -1042,7 +1049,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
                static_cast<float>(mix(color.b,foamColor.b,amount))};
     };
     for(const auto i:waterSurface_.wetVertices()) {
-        const auto& v=waterVertices_[i];if(!v.available || !waterVisible_[i]) continue;
+        const auto& v=waterVertices_[i];if(waterVertexIndex_[i]==hidden) continue;
         const auto& ground=surface[i].ground;const double depth=surface[i].depth;
         const bool ocean=surface[i].ocean;
         double level=ocean ? sea : v.altitude+depth;
@@ -1051,15 +1058,18 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
         const auto swash=shoreWaves.sample(v.up,depth,ocean,surface[i].shoreDistance,std::min(surface[i].shoreOpen,ice.waveFactor()),v.spacing,surface[i].shoreSill);
         const double rise=mix(wave.height*ice.waveFactor(),swash.rise,swash.blend);
         const double liveDepth=depth+rise;
-        previousShoreDepth_[i]=static_cast<float>(liveDepth+(swash.previousRise-swash.rise)*swash.blend);
+        const auto previousDepth=static_cast<float>(liveDepth+(swash.previousRise-swash.rise)*swash.blend);
         const double foam=explorer.underwater() ? 0 : swash.foam;
         level+=rise+ice.freeboard;
         const Vec3 position=v.up*(radius+level);
         const Vec3 normal=normalized(v.up-wave.gradient*(ice.waveFactor()*(1-swash.blend))),towardEye=normalized(eye-position);
         const double incidence=std::abs(dot(normal,towardEye));
-        const double fresnel=0.02+0.98*std::pow(1-incidence,5);
+        const double grazing=1-incidence,grazing2=grazing*grazing;
+        const double fresnel=0.02+0.98*grazing2*grazing2*grazing;
         const Vec3 reflected=normal*(2*dot(normal,sun))-sun;
-        const double shine=explorer.underwater() ? 0 : std::pow(std::max(0.0,dot(reflected,towardEye)),72);
+        const double glint=std::max(0.,dot(reflected,towardEye)),glint2=glint*glint,glint4=glint2*glint2,glint8=glint4*glint4;
+        const double glint16=glint8*glint8,glint32=glint16*glint16;
+        const double shine=explorer.underwater() ? 0 : glint32*glint32*glint8;
         const double mud=ground.available ? 1-std::exp(-ground.sedimentKgM3/12) : 0;
         const double breaker=roughSea*swash.foam*(1-smoothstep(.12,.45+.16*std::min(shoreWaves.height,12.),liveDepth));
         const double whitecap=explorer.underwater() || !ocean ? 0 : std::max(wave.whitecap*ice.waveFactor()*(1-swash.blend),breaker*.80);
@@ -1083,10 +1093,10 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
             const double amount=.72*foam*(1-smoothstep(.008,.13,liveDepth));
             tint(color,amount);alpha=std::max(alpha,amount*.8);
         }
-        vertices[i]={local(position-origin),color,static_cast<float>(clamp(alpha,0.0,0.98)),liveDepth};
-        vertices[i].optics={static_cast<float>(liveDepth),static_cast<float>(foam),static_cast<float>(ice.cover),static_cast<float>(ice.thickness)};
-        vertices[i].whitecap=static_cast<float>(whitecap);
-        vertices[i].roughness=ocean && !explorer.underwater() ? static_cast<float>(roughSea*ice.waveFactor()*smoothstep(.03,1.,liveDepth)) : 0;
+        waterVertexIndex_[i]=static_cast<GLuint>(vertices.size());
+        vertices.push_back({local(position-origin),color,static_cast<float>(clamp(alpha,0.0,0.98)),liveDepth,
+            {static_cast<float>(liveDepth),static_cast<float>(foam),static_cast<float>(ice.cover),static_cast<float>(ice.thickness)},
+            static_cast<float>(whitecap),ocean && !explorer.underwater() ? static_cast<float>(roughSea*ice.waveFactor()*smoothstep(.03,1.,liveDepth)) : 0.f,previousDepth});
         ++waterShadedVertices_;
     }
     if(stormSea) {
@@ -1097,51 +1107,57 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
         const auto sight=local(explorer.forward());
         for(const auto index:waterActiveTriangles_) {
             const auto& t=waterTriangles_[index];
-            const auto center=vertices[t[0]].position+vertices[t[1]].position+vertices[t[2]].position;
+            const auto center=vertices[waterVertexIndex_[t[0]]].position+vertices[waterVertexIndex_[t[1]]].position+vertices[waterVertexIndex_[t[2]]].position;
             stormDrawOrder_.emplace_back(static_cast<float>(dot(center,sight)),index);
         }
         std::sort(stormDrawOrder_.rbegin(),stormDrawOrder_.rend());
         for(std::size_t j=0;j<stormDrawOrder_.size();++j) waterActiveTriangles_[j]=stormDrawOrder_[j].second;
     }
+    constexpr double wetDepth=.0005;
     for(const auto index:waterActiveTriangles_) {
-        const auto& t=waterTriangles_[index];
-        std::array<WaterDrawVertex,4> clipped{}; std::size_t count=0;
-        bool exposed=false,previouslyWet=false,receding=false;
-        for(int j=0;j<3;++j) {
-            const auto k=t[static_cast<std::size_t>(j)];
-            const auto& a=vertices[k]; const auto& b=vertices[t[static_cast<std::size_t>((j+1)%3)]];
-            exposed=exposed || a.depth<0;previouslyWet=previouslyWet || previousShoreDepth_[k]>0;
-            receding=receding || previousShoreDepth_[k]>a.depth+.0002;
-            const bool inside=a.depth>0.0005,next=b.depth>0.0005;
-            if(inside) clipped[count++]=a;
-            if(inside!=next) {
-                const double fraction=(a.depth-0.0005)/(a.depth-b.depth);
-                clipped[count++]={a.position+(b.position-a.position)*fraction,
-                    {static_cast<float>(mix(a.color.r,b.color.r,fraction)),static_cast<float>(mix(a.color.g,b.color.g,fraction)),static_cast<float>(mix(a.color.b,b.color.b,fraction))},0,0};
-                clipped[count-1].roughness=static_cast<float>(mix(a.roughness,b.roughness,fraction));
-                clipped[count-1].whitecap=static_cast<float>(mix(a.whitecap,b.whitecap,fraction));
-                for(std::size_t component=0;component<4;++component)
-                    clipped[count-1].optics[component]=static_cast<float>(mix(a.optics[component],b.optics[component],fraction));
-                if(simpleFoam) {
-                    auto& edge=clipped[count-1];const double amount=.58*edge.optics[1];
-                    tint(edge.color,amount);edge.alpha=static_cast<float>(amount*.7);
-                }
-            }
-        }
-        if(count>=3) {
+        const auto& mesh=waterTriangles_[index];
+        const std::array t{waterVertexIndex_[mesh[0]],waterVertexIndex_[mesh[1]],waterVertexIndex_[mesh[2]]};
+        const double lowest=std::min({vertices[t[0]].depth,vertices[t[1]].depth,vertices[t[2]].depth});
+        if(std::max({vertices[t[0]].depth,vertices[t[1]].depth,vertices[t[2]].depth})>wetDepth) {
             const auto& a=vertices[t[0]];const auto& b=vertices[t[1]];const auto& c=vertices[t[2]];
             const bool textured=opticalWater && (stormSea || std::max({a.whitecap,b.whitecap,c.whitecap})>.012f || std::max({a.optics[2],b.optics[2],c.optics[2]})>.001f ||
-                (std::min({a.depth,b.depth,c.depth})<.27 && std::max({a.optics[1],b.optics[1],c.optics[1]})>.001f));
+                (lowest<.27 && std::max({a.optics[1],b.optics[1],c.optics[1]})>.001f));
             auto& batch=textured ? waterOpticalDraw_ : triangles;
+            if(lowest>wetDepth) {
+                batch.insert(batch.end(),t.begin(),t.end());
+                ++waterCount_;continue;
+            }
+            // Only the moving shoreline adds vertices. The rest of the water
+            // uses the shared grid, including its original transparency order.
+            std::array<GLuint,4> clipped{};std::size_t count=0;
+            for(std::size_t j=0;j<3;++j) {
+                const auto k=t[j];const auto& from=vertices[k];const auto& to=vertices[t[(j+1)%3]];
+                const bool inside=from.depth>wetDepth;
+                if(inside) clipped[count++]=k;
+                if(inside==(to.depth>wetDepth)) continue;
+                const double fraction=(from.depth-wetDepth)/(from.depth-to.depth);
+                WaterDrawVertex edge{from.position+(to.position-from.position)*fraction,
+                    {static_cast<float>(mix(from.color.r,to.color.r,fraction)),static_cast<float>(mix(from.color.g,to.color.g,fraction)),static_cast<float>(mix(from.color.b,to.color.b,fraction))},0,0};
+                edge.roughness=static_cast<float>(mix(from.roughness,to.roughness,fraction));
+                edge.whitecap=static_cast<float>(mix(from.whitecap,to.whitecap,fraction));
+                for(std::size_t component=0;component<4;++component)
+                    edge.optics[component]=static_cast<float>(mix(from.optics[component],to.optics[component],fraction));
+                if(simpleFoam) {
+                    const double amount=.58*edge.optics[1];tint(edge.color,amount);edge.alpha=static_cast<float>(amount*.7);
+                }
+                clipped[count++]=static_cast<GLuint>(vertices.size());vertices.push_back(edge);
+            }
             for(std::size_t j=1;j+1<count;++j) {
                 batch.push_back(clipped[0]);batch.push_back(clipped[j]);batch.push_back(clipped[j+1]);++waterCount_;
             }
         }
-        if(exposed && previouslyWet && receding && !wire && !explorer.underwater()) {
+        if(lowest<0 && !wire && !explorer.underwater() &&
+           std::any_of(t.begin(),t.end(),[&](auto k){return vertices[k].previousDepth>0;}) &&
+           std::any_of(t.begin(),t.end(),[&](auto k){return vertices[k].previousDepth>vertices[k].depth+.0002;})) {
             std::array<SwashTrailPoint,3> bed{};
             for(std::size_t j=0;j<3;++j) {
-                const auto k=t[j];const auto& p=surface[k];
-                bed[j]={p.base-local(waterVertices_[k].up)*(p.depth+p.ice.freeboard),vertices[k].depth,previousShoreDepth_[k]};
+                const auto k=mesh[j];const auto& p=surface[k];const auto& v=vertices[t[j]];
+                bed[j]={p.base-local(waterVertices_[k].up)*(p.depth+p.ice.freeboard),v.depth,v.previousDepth};
             }
             std::array<SwashTrailPoint,5> film{};
             const auto n=clipSwashTrail(bed,film);
@@ -1164,30 +1180,29 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
         static_assert(sizeof(Color)==3*sizeof(float));
         static_assert(offsetof(WaterDrawVertex,roughness)==offsetof(WaterDrawVertex,whitecap)+sizeof(float));
         static_assert(offsetof(WaterDrawVertex,alpha)==offsetof(WaterDrawVertex,color)+sizeof(Color));
-        // Deep open water uses the inexpensive fixed-function path. Only foam
-        // and ice need the texture shader. Both sets share the clipped mesh.
         glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
         glEnableClientState(GL_VERTEX_ARRAY);glEnableClientState(GL_COLOR_ARRAY);
         glDisableClientState(GL_NORMAL_ARRAY);glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-        const auto draw=[](const std::vector<WaterDrawVertex>& batch) {
-            glTexCoordPointer(4,GL_FLOAT,sizeof(WaterDrawVertex),batch.front().optics.data());
-            glVertexPointer(3,GL_DOUBLE,sizeof(WaterDrawVertex),&batch.front().position.x);
-            glColorPointer(4,GL_FLOAT,sizeof(WaterDrawVertex),&batch.front().color.r);
-            glDrawArrays(GL_TRIANGLES,0,static_cast<GLsizei>(batch.size()));
+        glTexCoordPointer(4,GL_FLOAT,sizeof(WaterDrawVertex),vertices.front().optics.data());
+        glVertexPointer(3,GL_DOUBLE,sizeof(WaterDrawVertex),&vertices.front().position.x);
+        glColorPointer(4,GL_FLOAT,sizeof(WaterDrawVertex),&vertices.front().color.r);
+        const auto draw=[](const std::vector<GLuint>& batch) {
+            glDrawElements(GL_TRIANGLES,static_cast<GLsizei>(batch.size()),GL_UNSIGNED_INT,batch.data());
         };
         if(!triangles.empty()) draw(triangles);
         if(!waterOpticalDraw_.empty()) {
-            waterEffects_.begin(false);waterEffects_.seaDetailArray(sizeof(WaterDrawVertex),&waterOpticalDraw_.front().whitecap);
+            waterEffects_.begin(false);waterEffects_.seaDetailArray(sizeof(WaterDrawVertex),&vertices.front().whitecap);
             draw(waterOpticalDraw_);waterEffects_.end();
         }
         glPopClientAttrib();
-        const auto& last=waterOpticalDraw_.empty() ? triangles.back() : waterOpticalDraw_.back();
+        const auto& last=vertices[waterOpticalDraw_.empty() ? triangles.back() : waterOpticalDraw_.back()];
         glColor4f(last.color.r,last.color.g,last.color.b,last.alpha);
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
     if(view.surfaceStyle!=SurfaceStyle::Natural) {
         glPolygonMode(GL_FRONT_AND_BACK,GL_LINE); glBegin(GL_TRIANGLES);
-        for(const auto* batch:{&triangles,&waterOpticalDraw_}) for(const auto& v:*batch) {
+        for(const auto* batch:{&triangles,&waterOpticalDraw_}) for(const auto k:*batch) {
+            const auto& v=vertices[k];
             const double distance=length(v.position-local(eye-origin));
             glColor4f(0.15f,0.72f,0.86f,static_cast<float>((wire ? 0.65 : 0.22)*(1-smoothstep(70,220,distance))));
             glVertex3d(v.position.x,v.position.y,v.position.z);

@@ -18,22 +18,22 @@ double materialWetness(double saturation,double waterDepth) {
     return std::max(smoothstep(.48,.96,saturation),smoothstep(0,.004,waterDepth));
 }
 MaterialSample surfaceMaterial(const Sample& s,Vec3 p,double upNormal,double snowDepth,
-                               const GroundSample& ground,std::uint64_t seed,bool biomes,bool sheltered,const World* geology) {
+                               const GroundSample& ground,std::uint64_t seed,bool biomes,double exposedRock,const World* geology) {
     const Noise noise(seed^0x695c17ULL);
     const double patch=noise.value(p/37),grain=noise.value(p/3.7);
     const double slope=1-clamp(upNormal,0.,1.);
     double rock=smoothstep(.10,.43,slope+patch*.035);
-    if(!biomes || sheltered) rock=1;
+    rock=biomes ? std::max(rock,exposedRock) : 1.;
     const double dry=biomes ? 1-smoothstep(180,460,s.precipitation) : 0;
     const double sand=std::max(clamp(s.sand,0.,1.),dry)*(1-rock);
-    const double snow=sheltered ? 0 : smoothstep(.002,.065,snowDepth)*smoothstep(.25,.8,upNormal);
+    const double snow=(1-exposedRock)* smoothstep(.002,.065,snowDepth)*smoothstep(.25,.8,upNormal);
     const double soil=std::max(0.,1-rock-sand);
     SurfaceMaterial m;
     m.weights={static_cast<float>(rock*(1-snow)),static_cast<float>(soil*(1-snow)),static_cast<float>(sand*(1-snow)),static_cast<float>(snow)};
     const double climate=biomes ? materialWetness(.2+.55*clamp(s.precipitation/1800,0.,1.),0)*.65 : 0;
-    const double background=sheltered ? .08 : std::max({climate,clamp(s.wetness,0.,1.)*.8,s.ocean || s.freshwater ? 1. : 0.});
+    const double background=mix(std::max({climate,clamp(s.wetness,0.,1.)*.8,s.ocean || s.freshwater ? 1. : 0.}),.08,exposedRock);
     m.backgroundWetness=static_cast<float>(background);
-    m.wetness=static_cast<float>(ground.available && !sheltered ? mix(background,materialWetness(ground.saturation,ground.depth),ground.weight) : background);
+    m.wetness=static_cast<float>(ground.available ? mix(background,materialWetness(ground.saturation,ground.depth),ground.weight*(1-exposedRock)) : background);
     const double vegetation=biomes ? smoothstep(250,1050,s.precipitation)*(1-smoothstep(3200,4800,s.elevation)) : 0;
     const Color soilColor=blend({.43f,.32f,.21f},{.24f,.34f,.18f},vegetation);
     const double variation=1+(.10*patch+.035*grain)*(1-snow);

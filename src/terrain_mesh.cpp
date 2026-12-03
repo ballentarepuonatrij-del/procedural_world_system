@@ -1,4 +1,5 @@
 #include "planet/terrain_mesh.hpp"
+#include "planet/karst.hpp"
 #include "terrain_horizon.hpp"
 #include "planet/rivers.hpp"
 #include <stdexcept>
@@ -175,17 +176,24 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
     }
     if(cave && altitude-world.surface(mesh.anchor)<1200) {
         double minX=1e30,maxX=-1e30,minY=1e30,maxY=-1e30;
-        for(double z:{-85.,290.}) for(double x:{-110.,110.}) {
+        for(double z:{-85.,295.}) for(double x:{cave->karst ? -150. : -110.,110.}) {
             const auto q=cave->directionAt(x,z); const double k=radius/dot(q,face);
             minX=std::min(minX,dot(q,right)*k); maxX=std::max(maxX,dot(q,right)*k);
             minY=std::min(minY,dot(q,down)*k); maxY=std::max(maxY,dot(q,down)*k);
         }
         const double step=std::max(mesh.spacing,std::pow(2.0,std::ceil(std::log2(2/std::pow(dot(cave->anchor,face),2)))));
-        const auto refine=[&](std::vector<double>& axis,double low,double high) {
-            for(double v=std::ceil(low/step)*step;v<=high;v+=step) axis.push_back(v);
+        const auto refine=[](std::vector<double>& axis,double low,double high,double interval) {
+            for(double v=std::ceil(low/interval)*interval;v<=high;v+=interval) axis.push_back(v);
             std::sort(axis.begin(),axis.end()); axis.erase(std::unique(axis.begin(),axis.end()),axis.end());
         };
-        refine(xs,minX,maxX); refine(ys,minY,maxY);
+        refine(xs,minX,maxX,step); refine(ys,minY,maxY,step);
+        if(cave->karst && mesh.spacing<=8) {
+            const auto& shaft=cave->karst->shaft;
+            const auto pit=cave->directionAt(shaft.x,shaft.z);
+            const double scale=radius/dot(pit,face),extent=19/std::pow(dot(pit,face),2);
+            const double cx=dot(pit,right)*scale,cy=dot(pit,down)*scale;
+            refine(xs,cx-extent,cx+extent,step*.5);refine(ys,cy-extent,cy+extent,step*.5);
+        }
     }
     mesh.rivers.clear();
     if(world.modules().enabled(Module::Rivers)) {
@@ -204,7 +212,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
         (flora && flora->young() ? smoothstep(30,1500,flora->days()) : 1.) : 0.;
     const int columns=static_cast<int>(xs.size()),rows=static_cast<int>(ys.size());
     const double aboveGround=std::max(0.0,altitude-world.surface(mesh.anchor));
-    struct Vertex { Vec3 position; Color color; double u,v; float gridAlpha; Vec3 normal{}; bool ocean{}; Vec3 unit{}; double height{}; CaveColumn cavity{}; Sample sample{}; GroundSample ground{}; double snow=0; SurfaceMaterial material{}; bool sheltered=false; };
+    struct Vertex { Vec3 position; Color color; double u,v; float gridAlpha; Vec3 normal{}; bool ocean{}; Vec3 unit{}; double height{}; CaveColumn cavity{}; Sample sample{}; GroundSample ground{}; double snow=0; SurfaceMaterial material{}; double exposedRock=0; int gridIndex=-1; };
     std::vector<Vertex> vertices(xs.size()*ys.size());
     mesh.waterVertices.clear(); mesh.waterTriangles.clear();
     mesh.waterVertices.reserve(vertices.size());
@@ -215,7 +223,8 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
         const auto river=world.modules().enabled(Module::Rivers) ? world.waterNetwork()->sample(p) : RiverSample{};
         const double original=sample.elevation;
         const double h=ground.available ? river.channel ? original+ground.bedChange*ground.weight : mix(original,ground.bed,ground.weight) : original;
-        const double snow=cave && cave->protectedGround(p) ? 0 : water.snow.depth(p,sample);
+        const double exposure=cave ? cave->exposedRock(p) : 0;
+        const double snow=exposure>.4 ? 0 : water.snow.depth(p,sample);
         const Vec3 relative=p*(radius+h+snow)-mesh.anchor*radius;
         // World-anchored coordinates keep the material stationary when the local mesh recentres.
         const Vec3 global=p*(radius+h);
@@ -226,10 +235,9 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
         if(cave && cave->coastal) {const auto c=cave->column(p);if(c.valid()) waterBed=std::min(waterBed,c.floor);}
         mesh.waterVertices.push_back({p,position,waterBed,world.modules().enabled(Module::Ocean) || world.modules().enabled(Module::InlandWaters) || (ground.available && ground.weight>0),river.wet && river.level>world.config().seaLevel+.02,localSpacing,sample.inland,sample.landform==Landform::Wetland,sample.waterLevel});
         const float alpha=static_cast<float>(1-smoothstep(1500+aboveGround*4,10000+aboveGround*12,std::hypot(position.x,position.z)));
-        const bool sheltered=cave && cave->protectedGround(p);
         vertices[static_cast<std::size_t>(y*columns+x)]={position,{},
             (global.x+global.z)*0.25,(global.y+global.z*0.37)*0.25,alpha,{},sample.ocean,p,h+snow,
-            cave ? cave->column(p) : CaveColumn{},sample,ground,snow,{},sheltered};
+            cave ? cave->column(p) : CaveColumn{},sample,ground,snow,{},exposure,y*columns+x};
     }
     const auto at=[&](int x,int y)->Vertex& { return vertices[static_cast<std::size_t>(y*columns+x)]; };
     for(int y=0;y<rows;++y) for(int x=0;x<columns;++x) {
@@ -238,7 +246,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                                   at(x,std::max(y-1,0)).position-at(x,std::min(y+1,rows-1)).position));
         const Vec3 worldNormal=mesh.east*v.normal.x+mesh.anchor*v.normal.y+mesh.north*v.normal.z;
         const auto material=surfaceMaterial(v.sample,v.unit*(radius+v.height-v.snow),dot(worldNormal,v.unit),
-            v.snow,v.ground,world.config().seed,world.modules().enabled(Module::Biomes),v.sheltered,&world);
+            v.snow,v.ground,world.config().seed,world.modules().enabled(Module::Biomes),v.exposedRock,&world);
         v.color=distantForestColor(material.albedo,v.sample,std::hypot(v.position.x,v.position.z),v.snow,maturity);v.material=material.surface;
         // Grazing lines cover subpixel cells near the horizon. Fade them instead
         // of accumulating a bright, flickering band of overlapping edges.
@@ -252,7 +260,10 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
     }
     mesh.waterRevision=water.revision(); mesh.waterSteps=water.steps();
     const auto interpolate=[&](const Vertex& a,const Vertex& b,double t) {
-        Vertex v=a; v.snow=0; v.unit=normalized(a.unit*(1-t)+b.unit*t); v.height=world.elevation(v.unit);v.sample.elevation=v.height;
+        Vertex v=a; v.gridIndex=-1;v.snow=0; v.unit=normalized(a.unit*(1-t)+b.unit*t); if(cave && cave->karst) {
+            const auto p=cave->local(v.unit);v.height=cave->base+cave->karst->surface(p.x,p.z);
+        } else v.height=world.elevation(v.unit);
+        v.sample.elevation=v.height;
         const Vec3 relative=v.unit*(radius+v.height)-mesh.anchor*radius;
         v.position={dot(relative,mesh.east),dot(relative,mesh.anchor),dot(relative,mesh.north)};
         v.normal=normalized(a.normal*(1-t)+b.normal*t);
@@ -308,6 +319,26 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
 
 
 
+    // Average only neighbouring samples on the same cave surface. This keeps
+    // bedding and scallops continuous while preserving sharp edges at openings.
+    std::vector<std::array<Vec3,2>> caveNormals(cave ? vertices.size() : 0);
+    if(cave) for(int y=1;y<rows-1;++y) for(int x=1;x<columns-1;++x) {
+        const auto& v=at(x,y);
+        if(!v.cavity.valid()) continue;
+        const auto across=[&](const Vertex& a,const Vertex& b,bool ceiling) {
+            const auto& from=a.cavity.valid() ? a : v;
+            const auto& to=b.cavity.valid() ? b : v;
+            auto d=to.position-from.position;
+            d.y=ceiling ? to.cavity.ceiling-from.cavity.ceiling : to.cavity.floor-from.cavity.floor;
+            return d;
+        };
+        for(unsigned side=0;side<2;++side) {
+            auto n=cross(across(at(x-1,y),at(x+1,y),side==1),across(at(x,y-1),at(x,y+1),side==1));
+            if(length(n)<1e-8) continue;
+            if((n.y>0)!=(side==0)) n=-n;
+            caveNormals[static_cast<std::size_t>(v.gridIndex)][side]=normalized(n);
+        }
+    }
     if(cave) for(int y=0;y<rows-1;++y) for(int x=0;x<columns-1;++x) {
         for(const auto& tri:{std::array<Vertex,3>{at(x,y),at(x,y+1),at(x+1,y+1)},std::array<Vertex,3>{at(x,y),at(x+1,y+1),at(x+1,y)}}) {
             if(std::max({tri[0].cavity.field,tri[1].cavity.field,tri[2].cavity.field})<0) continue;
@@ -329,7 +360,12 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                         const auto& v=polygon[index]; const auto p=point(v);
                         const double height=side==2 ? v.cavity.floor : v.cavity.ceiling;
                         const auto column=world.geology(v.unit,v.sample.elevation);
-                        mesh.caves.push_back({p,normal,column.rockAt(height).color,v.u,v.v,SurfaceMaterial{{1,0,0,0},.08f,.08f,column.bedding(height)},
+                        auto shading=normal;
+                        if(v.gridIndex>=0) {
+                            const auto smooth=caveNormals[static_cast<std::size_t>(v.gridIndex)][static_cast<std::size_t>(side-2)];
+                            if(dot(normal,smooth)>.25) shading=normalized(normal*.24+smooth*.76);
+                        }
+                        mesh.caves.push_back({p,shading,column.rockAt(height).color,v.u,v.v,SurfaceMaterial{{1,0,0,0},.08f,.08f,column.bedding(height)},
                             static_cast<float>(std::sqrt(cave->skyView(v.unit)))});
                     }
 
@@ -339,6 +375,8 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
     }
 
 
+
+    if(cave && cave->karst && altitude-world.surface(mesh.anchor)<1200) appendCalcite(mesh,*cave);
 
     const auto edge=[&](int ax,int ay,int bx,int by,bool diagonal) {
         const auto& a=vertices[static_cast<std::size_t>(ay*columns+ax)];
@@ -422,7 +460,7 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
             const auto normal=normalized(a.normal*wa+b.normal*wb+c.normal*wc);
             ground.slope=std::hypot(normal.x,normal.z)/std::max(.01,normal.y);
             ground.snow=a.snow*wa+b.snow*wb+c.snow*wc;
-            ground.supported=!(cave && cave->protectedGround(up));
+            ground.supported=!cave || cave->exposedRock(up)<.35;
             for(const auto& [base,r]:obstacles) if(std::hypot(base.x-ground.base.x,base.z-ground.base.z)<r+.32) {ground.supported=false;break;}
             return ground;
         });

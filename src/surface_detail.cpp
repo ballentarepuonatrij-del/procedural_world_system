@@ -163,7 +163,7 @@ static std::vector<SurfaceObject> collectSites(const World& world,Vec3 center,do
                 if(world.modules().enabled(Module::Rivers) && world.waterNetwork()->sample(p).wet) continue;
                 const double depth=habitat.ocean ? world.config().seaLevel-habitat.elevation : habitat.waterDepth;
                 if(habitat.ocean && (depth<.5 || depth>30)) continue;
-                if(const auto site=world.caveSite(p); site && site->protectedGround(p)) continue;
+                if(const auto site=world.caveSite(p); site && site->exposedRock(p)>.35) continue;
                 if(treesOnly) {
                     if(habitat.ocean || (habitat.freshwater && depth>.35) || habitat.temperature<=267 || habitat.temperature>=315 || habitat.precipitation<=180) continue;
                     const bool forest=forestBiome(habitat.biome);

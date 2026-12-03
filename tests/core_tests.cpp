@@ -16,6 +16,8 @@
 #include "planet/water_view.hpp"
 #include "planet/caustics.hpp"
 #include "planet/landscape.hpp"
+#include "planet/karst.hpp"
+#include <set>
 #include <future>
 #include <chrono>
 #include <fstream>
@@ -66,7 +68,9 @@ void walkTo(Explorer& explorer,const World& world,Vec3 target,const Hydrology* w
 #include "geology_tests.hpp"
 #include "distant_tests.hpp"
 #include "explorer_body_tests.hpp"
+#include "karst_tests.hpp"
 void registerTests() {
+    registerKarstTests();
     registerExplorerBodyTests();
     registerDistantTests();
     registerGeologyTests();
@@ -1311,8 +1315,8 @@ void registerTests() {
         require(a.floor<w.elevation(mouth) && a.ceiling>w.elevation(mouth),"Real opening intersects the top surface");
         require(b.ceiling<w.elevation(deep)-25 && b.ceiling-b.floor>8,"Gallery lies under a substantial rock roof");
         require(!site->columnLocal(110,120).valid(),"Solid material outside the footprint");
-        for(const auto link:site->links) for(int i=0;i<=20;++i) {
-            const auto first=site->nodes[link[0]],last=site->nodes[link[1]];
+        for(const auto& arc:site->karst->passages) for(int i=0;i<=20;++i) {
+            const auto first=arc.a,last=arc.b;
             const auto column=site->columnLocal(mix(first.x,last.x,i/20.0),mix(first.z,last.z,i/20.0));
             require(column.valid() && column.ceiling-column.floor>6,"All connected passage centres admit a person");
         }
@@ -1321,20 +1325,26 @@ void registerTests() {
         World w; w.modules().set(Module::SurfaceDetail,false);
         const auto place=w.findLandmark(Landform::Karst,w.findLand()); const auto site=w.caveSite(place.position);
         require(site.has_value(),"Cave present"); Explorer e(w); e.teleport(w,place.position); Hydrology water(w,place.position);
+        walkTo(e,w,site->directionAt(site->nodes[0].x,site->nodes[0].z),&water);
+        unsigned previous=0;
         for(unsigned node:{1U,2U,3U,4U,5U,6U,5U,4U,3U,7U,8U,9U,8U,7U,3U,2U}) {
-            const auto p=site->directionAt(site->nodes[node].x,site->nodes[node].z); walkTo(e,w,p,&water);
+            const auto link=std::find_if(site->links.begin(),site->links.end(),[&](auto edge) {
+                return (edge[0]==previous && edge[1]==node) || (edge[1]==previous && edge[0]==node);
+            });
+            require(link!=site->links.end(),"Gallery junction exists");
+            walkKarstRoute(e,w,*site,static_cast<std::size_t>(link-site->links.begin()),(*link)[1]==previous,&water);previous=node;
             const auto column=site->column(e.up());
             require(e.altitude()>=column.floor+Explorer::eyeHeight-0.05,"Feet stay above the floor");
             if(node!=1) require(e.underground() && e.altitude()<column.ceiling,"Walking under the roof, not above terrain");
         }
-        walkTo(e,w,site->directionAt(0,-25),&water); walkTo(e,w,place.position,&water);
+        walkKarstRoute(e,w,*site,1,true,&water);walkKarstRoute(e,w,*site,0,true,&water);walkTo(e,w,place.position,&water);
         require(!e.underground(),"Exit reconnects to surface navigation");
     });
     test("landforms","Cave ceiling and walls block high speed flight",[] {
         World w;w.modules().set(Module::SurfaceDetail,false);
         const auto place=w.findLandmark(Landform::Karst,w.findLand()); const auto site=w.caveSite(place.position);
         require(site.has_value(),"Cave present");Explorer e(w); e.teleport(w,place.position);
-        walkTo(e,w,site->directionAt(0,-25)); walkTo(e,w,site->directionAt(site->nodes[2].x,25));
+        walkTo(e,w,site->directionAt(0,-25));walkKarstRoute(e,w,*site,1,false);
         e.flying=true;e.flightSpeed=20000;e.update(w,{0,0,1,true,false},1);
         require(e.altitude()<=site->column(e.up()).ceiling-0.19,"Head stops at ceiling");
         const auto right=site->right; const double heading=std::atan2(dot(right,east(e.up())),dot(right,north(e.up())));
@@ -1352,7 +1362,7 @@ void registerTests() {
         World w;w.modules().set(Module::SurfaceDetail,false);
         const auto place=w.findLandmark(Landform::Karst,w.findLand());const auto site=w.caveSite(place.position);
         require(site.has_value(),"Cave present");Explorer e(w);e.teleport(w,place.position);
-        walkTo(e,w,site->directionAt(0,-25));walkTo(e,w,site->directionAt(site->nodes[2].x,25));
+        walkTo(e,w,site->directionAt(0,-25));walkKarstRoute(e,w,*site,1,false);
         require(e.underground(),"Starts inside");w.modules().set(Module::Caves,false);e.update(w,{},0.1);
         require(!e.underground(),"Safe return after disabling cave geometry");
         near(e.altitude(),w.surface(e.up())+Explorer::eyeHeight,1e-8,"Observer is not embedded in the filled volume");

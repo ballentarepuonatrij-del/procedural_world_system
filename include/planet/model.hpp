@@ -94,6 +94,7 @@ public:
     Tectonics tectonics(Vec3 unit) const;
     GeologyColumn geology(Vec3 unit) const;
     GeologyColumn geology(Vec3 unit,double groundElevation) const;
+    bool nearKarst(Vec3 unit) const;
     std::optional<CaveSite> caveSite(Vec3 unit,double reach=650,bool requireEnabled=true) const;
     Landmark findLandmark(Landform type,Vec3 around) const;
     Landmark findCoast() const;

@@ -184,24 +184,29 @@ Hydrology::Hydrology(const World& world,Vec3 observer,double solarSeconds) : sno
     for(std::uint64_t i=0;i<320;++i) tracers_.push_back({0,0,0,1,hash64(config_.seed^i^0x57eaULL)});
     synchronize(world,observer);
 }
-void Hydrology::restoreRiverGeometry(const World& world) {
-    if(geometryMask_&updatedRiverGeometry) return;
-    snow.restoreRiverGeometry(world);
+void Hydrology::restoreTerrainGeometry(const World& world,bool legacyKarst) {
+    const bool legacyRivers=!(geometryMask_&updatedRiverGeometry);
+    if(!legacyRivers && !legacyKarst) return;
+    snow.restoreTerrainGeometry(world,legacyRivers,legacyKarst);
+    const bool updateRivers=legacyRivers && (geometryMask_&riverBit);
     geometryMask_|=updatedRiverGeometry;
-    if(!(geometryMask_&riverBit)) return;
+    if(!updateRivers && !(legacyKarst && (geometryMask_&1))) return;
     // A suspended grid may have been saved with its modules switched off.
     // Recover the geometry it will resume with, including any cached cells.
     World reference=world;auto& modules=reference.modules();
-    modules.set(Module::Terrain,true);modules.set(Module::Rivers,true);
+    modules.set(Module::Terrain,true);modules.set(Module::Rivers,(geometryMask_&riverBit)!=0);
     modules.set(Module::Landforms,(geometryMask_&1)!=0);modules.set(Module::Caves,(geometryMask_&2)!=0);
     modules.set(Module::InlandWaters,(geometryMask_&8)!=0);
     const double waterBefore=grid_.waterVolume(),solidBefore=grid_.solidMass(),iceBefore=grid_.frozenVolume();
+    bool changed=false;
     const auto restore=[&](GroundCell& c,int x,int z) {
+        if(!updateRivers && !reference.nearKarst(directionAt(x*spacing,z*spacing))) return false;
         const auto fresh=makeCell(reference,x,z);
         const bool changedType=c.sea!=fresh.sea || c.reservoir!=fresh.reservoir || c.masked!=fresh.masked;
         const double rock=fresh.rock+fresh.initialSoil-c.initialSoil;
         if(!changedType && std::abs(c.rock-rock)<1e-7 && (!c.reservoir ||
            (std::abs(c.reservoirLevel-fresh.reservoirLevel)<1e-7 && std::abs(c.flowSpeed-fresh.flowSpeed)<1e-7))) return false;
+        changed=true;
         c.rock=rock;c.sea=fresh.sea;c.masked=fresh.masked;c.reservoir=fresh.reservoir;
         c.flowSpeed=fresh.flowSpeed;c.reservoirLevel=fresh.reservoirLevel;
         c.vegetation=fresh.vegetation;c.roughness=fresh.roughness;c.conductivity=fresh.conductivity;
@@ -218,6 +223,7 @@ void Hydrology::restoreRiverGeometry(const World& world) {
         grid_.eastFlow[e]=grid_.eastFlow[e+1]=0;grid_.northFlow[n]=grid_.northFlow[n+resolution]=0;
     }
     for(auto& [key,c]:cache_) restore(c,key.first,key.second);
+    if(!changed) return;
     totals_.domainWaterM3+=grid_.waterVolume()-waterBefore;totals_.domainSolidKg+=grid_.solidMass()-solidBefore;
     iceTotals_.domainM3+=grid_.frozenVolume()-iceBefore;++revision_;
 }

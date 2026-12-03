@@ -2,6 +2,7 @@
 #include "planet/math.hpp"
 #include <array>
 #include <optional>
+#include <memory>
 #include <string_view>
 
 namespace planet {
@@ -20,6 +21,7 @@ struct CaveColumn {
     bool valid() const { return field>0 && ceiling>floor; }
 };
 struct CaveNode { double x,z,y,width,height; }; // local metres; y relative to the site's base elevation
+struct Karst;
 struct CaveSite {
     std::uint64_t id{};
     Vec3 anchor{},forward{},right{};
@@ -27,13 +29,17 @@ struct CaveSite {
     bool coastal=false;
     std::array<CaveNode,10> nodes{};
     std::array<std::array<unsigned,2>,9> links{};
+    std::shared_ptr<const Karst> karst;
     Vec3 directionAt(double x,double z) const;
     Vec3 local(Vec3 unit) const; // x/right and z/forward
     double cover(Vec3 unit,double originalHeight) const;
     CaveColumn column(Vec3 unit) const;
     CaveColumn columnLocal(double x,double z) const;
+    CaveColumn passage(Vec3 unit) const; // body clearance including calcite
+    double seaGalleryOffset(double z) const;
     double skyView(Vec3 unit) const;
     bool protectedGround(Vec3 unit) const;
+    double exposedRock(Vec3 unit) const;
 };
 struct CaveAddress { std::uint64_t id{}; Vec3 anchor{}; bool eligible=false; };
 CaveAddress caveAddress(Vec3 unit,double radius,std::uint64_t seed,int offsetX=0,int offsetY=0);

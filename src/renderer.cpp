@@ -1,4 +1,5 @@
 #include "planet/renderer.hpp"
+#include "planet/karst.hpp"
 #include "planet/tree_impostors.hpp"
 #include <chrono>
 #include <array>
@@ -776,9 +777,11 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
     const bool submerged=explorer.underwater() && !view.globe;
     const double diveDepth=submerged ? std::max(0.0,liquid.level-explorer.altitude()) : 0;
     meterLux_=lighting_.skyLux+lighting_.sunLux+lighting_.moonLux;
+    double caveSky=1;
     if(explorer.underground()) {
-        const auto cave=world.caveSite(explorer.up());
-        meterLux_=(lighting_.skyLux+.12*(lighting_.sunLux+lighting_.moonLux))*(cave ? cave->skyView(explorer.up()) : 0.);
+        const auto* cave=explorer.nearbyCave();
+        caveSky=cave ? cave->skyView(explorer.up()) : 0.;
+        meterLux_=(lighting_.skyLux+.12*(lighting_.sunLux+lighting_.moonLux))*caveSky;
     } else if(!view.globe && !dirty_ && !canopy_.empty()) {
         const auto position=(explorer.up()-anchor_)*world.config().radius;
         const auto cover=canopy_.skyView(dot(position,east_),dot(position,north_));
@@ -792,7 +795,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
     const auto lampGain=static_cast<float>(std::sqrt(exposure_));
     const double daylight=clamp(ambient.g+keyLight_.color.g*std::max(0.,dot(keyLight_.direction,explorer.up())),0.,1.);
     const double waterLight=std::exp(-0.045*diveDepth)*daylight;
-    const bool castShadows=view.shadowsEnabled && shadowSupport() && !submerged && keyLight_.color.g>.002 && dot(keyLight_.direction,explorer.up())>0;
+    const bool castShadows=view.shadowsEnabled && shadowSupport() && caveSky>.08 && !submerged && keyLight_.color.g>.002 && dot(keyLight_.direction,explorer.up())>0;
     const GLfloat waterFog[]{0.015f*static_cast<float>(waterLight),0.14f*static_cast<float>(waterLight),0.19f*static_cast<float>(waterLight),1};
     if(submerged) glClearColor(waterFog[0],waterFog[1],waterFog[2],1);
     else if(wireframe) glClearColor(0.008f,0.014f,0.035f,1);
@@ -929,7 +932,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
                 sink=Snow::bootPenetration(localSnow.depth)*localSnow.weight;
                 double h=water.ground(world,up)+water.snow.walkingDepth(up);
                 if(const auto cave=world.caveSite(up)) {
-                    const auto column=cave->column(up);
+                    const auto column=cave->passage(up);
                     if(column.valid() && (explorer.underground() || column.ceiling>=h)) {h=column.floor;sink=0;}
                 }
                 y=dot(up*(radius+h)-origin,anchor_);
@@ -965,6 +968,19 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
                 glLightf(GL_LIGHT1,GL_QUADRATIC_ATTENUATION,0.0018f);
             }
             glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,detailTexture_); materials_.begin(!wireframe);glCallList(caves_);materials_.end(); glDisable(GL_TEXTURE_2D);
+            if(explorer.onCaveRope()) {
+                const auto* site=explorer.nearbyCave();
+                if(site && site->karst) {
+                    glPushAttrib(GL_CURRENT_BIT|GL_ENABLE_BIT|GL_LINE_BIT);
+                    glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);glLineWidth(2);
+                    glColor3f(.70f,.45f,.17f);glBegin(GL_LINE_STRIP);
+                    for(auto point:shaftRope(*site).points) {
+                        const auto v=local(site->directionAt(point.x,point.z+.47)*(radius+point.y+.20)-origin);
+                        glVertex3d(v.x,v.y,v.z);
+                    }
+                    glEnd();glPopAttrib();
+                }
+            }
             if(explorer.underground()) explorerPainter_.draw();
             glPopAttrib(); // Restore the outdoor fog and light before the shadow receiver pass.
         }
@@ -1636,6 +1652,13 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
     const auto localIce=liquidAt(world,&water,&simulation.motion,explorer.up()).ice;
     const bool geology=view.weatherLayer==WeatherLayer::Geology;
     std::optional<FieldGeology> field;
+    const auto* cave=view.globe ? nullptr : explorer.nearbyCave();
+    const auto nearLine=[&] {
+        if(!cave || !cave->karst || explorer.flying) return false;
+        auto p=cave->local(explorer.up());p.y=explorer.altitude()-Explorer::eyeHeight;
+        if(std::hypot(p.x-cave->karst->shaft.x,p.z-cave->karst->shaft.z)>21) return false;
+        const auto rope=shaftRope(*cave);return length(p-rope.at(rope.nearest(p)))<=3.5;
+    };
     if(geology) {
         field=observeGeology(world,explorer,water,view);
         const auto& t=field->column.tectonics;
@@ -1644,15 +1667,21 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(40,165,std::string(crustName(t.crust))+" crust   "+fixed(t.thickness/1000,1)+" km",white);
         text(40,187,"BEDROCK   "+std::string(rockName(field->column.rockAt(field->observationElevation).rock)),white);
         text(40,213,"Plate speed "+fixed(length(t.velocity),1)+" cm/yr",muted);
+    } else if(explorer.onCaveRope() || nearLine()) {
+        rect(22,120,292,111,panel,.90f);
+        text(40,143,"KARST / VERTICAL SHAFT",mint);
+        text(40,166,explorer.onCaveRope() ? "CTRL descend / SPACE ascend" : "K attach to the shaft line",white);
+        text(40,189,explorer.onCaveRope() ? "K release the line" : "L headlamp",white);
+        text(40,215,"SHIFT + J another entrance",muted);
     } else if(explorer.underground()) {
         rect(22,120,292,111,panel,0.88f);
         text(40,143,"UNDERGROUND / KARST",mint);
         text(40,165,"L headlamp: "+std::string(view.headlamp ? "ON" : "OFF"),white);
-        if(const auto site=world.caveSite(explorer.up())) {
-            const auto column=site->column(explorer.up());
+        if(cave) {
+            const auto column=cave->passage(explorer.up());
             text(40,187,"CEILING "+fixed(column.ceiling-explorer.altitude(),1)+" m above eye",white);
         }
-        text(40,215,"J next landmark / HOME landing",muted);
+        text(40,215,"SHIFT + J another entrance",muted);
     } else if(explorer.underwater()) {
         const auto liquid=liquidAt(world,&water,&simulation.motion,explorer.up());
         const double depth=std::max(0.0,liquid.level-explorer.altitude());

@@ -1,5 +1,6 @@
 #include "planet/renderer.hpp"
 #include "planet/landscape.hpp"
+#include "planet/karst.hpp"
 #include "planet/win32_audio.hpp"
 #include "planet/win32_dialogs.hpp"
 #include "planet/state.hpp"
@@ -15,6 +16,7 @@
 
 namespace {
 using namespace planet;
+enum class CaveEntrance { Hillside, Doline, Shaft };
 struct Options {
     Config config;
     Preferences preferences;
@@ -28,6 +30,7 @@ struct Options {
     double weatherSeconds=0, rainMmH=0,walkSeconds=0;
     bool landforms=true,caves=true,headlamp=true;
     std::optional<Landform> landmark;
+    std::optional<CaveEntrance> caveEntrance;
     std::optional<double> waterWind,diveDepth;
     bool coast=false,waterMotion=true;
     bool youngFlora=false,plantGrowth=true,grove=false,meadow=false;
@@ -213,6 +216,13 @@ Options parseOptions() {
                 if(used!=value.size() || !std::isfinite(options.faunaSeconds) || options.faunaSeconds<0 || options.faunaSeconds>3600)
                     throw std::invalid_argument("Fauna preview must be 0..3600 seconds");
             }
+            else if(arg==L"--cave-entrance") {
+                const auto value=next();
+                if(value==L"hillside") options.caveEntrance=CaveEntrance::Hillside;
+                else if(value==L"doline") options.caveEntrance=CaveEntrance::Doline;
+                else if(value==L"shaft") options.caveEntrance=CaveEntrance::Shaft;
+                else throw std::invalid_argument("Cave entrance must be hillside, doline or shaft");
+            }
             else if(arg==L"--landmark") {
                 const auto value=next(); options.landmark=landmarkType(std::string(value.begin(),value.end()));
                 if(!options.landmark) throw std::invalid_argument("Landmark must be cave, canyon, mountains, valley, gorge, wetland, pond, lake, bay, cliff, spit or grotto");
@@ -255,6 +265,10 @@ Options parseOptions() {
     if(options.snowSeconds>0 && !options.snowSite) throw std::invalid_argument("--snow-seconds requires --snow");
     if(!options.capture.empty() && options.frames==0) options.frames=3;
     if(options.saveDirectory.empty()) options.saveDirectory=options.settingsPath.parent_path()/L"saves";
+    if(options.caveEntrance) {
+        if(options.landmark && *options.landmark!=Landform::Karst) throw std::invalid_argument("Choose a cave for the requested entrance");
+        options.landmark=Landform::Karst;
+    }
     if(options.resumeExplicit && (options.noResume || options.worldOptions)) throw std::invalid_argument("--resume cannot be combined with --no-resume or world-generation options");
     return options;
 }
@@ -282,7 +296,7 @@ public:
         simulation_.advance(world_,explorer_.up(),0);
         explorer_.teleport(world_,explorer_.up(),&simulation_.water);
         orientLanding(); noon();
-        if(options_.landmark) visitLandmark(*options_.landmark,options_.diveDepth.has_value());
+        if(options_.landmark) visitLandmark(*options_.landmark,options_.diveDepth.has_value(),options_.caveEntrance);
         if(options_.grove) visitGrove();
         if(options_.forestSite) visitForest(*options_.forestSite);
         if(options_.meadow) visitMeadow();
@@ -491,7 +505,7 @@ public:
                 << "\nsettings_opened=" << settingsOpened_ << "\nsettings_saved=" << settingsSaved_
                 << "\nteleport_requests=" << teleportRequests_ << "\nteleports_confirmed=" << teleportsConfirmed_ << "\nseed_changes=" << seedChanges_
                 << "\nunderground=" << explorer_.underground() << "\nheadlamp=" << view_.headlamp
-                << "\ncave_triangles=" << renderer_->caveCount() << "\nlandform=" << landformName(world_.relief(explorer_.up()).type)
+                << "\nshaft_line=" << explorer_.onCaveRope() << "\ncave_triangles=" << renderer_->caveCount() << "\nlandform=" << landformName(world_.relief(explorer_.up()).type)
                 << "\nmaterial_backend=" << renderer_->materialBackend()
                 << "\nsurface_style=" << surfaceStyleName(view_.surfaceStyle)
                 << "\nbody_triangles=" << renderer_->explorerPainter().triangles() << "\nbody_shadow_triangles=" << renderer_->explorerPainter().shadowTriangles()
@@ -856,8 +870,30 @@ private:
         explorer_.look(std::atan2(dot(look,east(p)),dot(look,north(p))),radians(-5));
         view_.globe=false; noon(); if(renderer_) renderer_->invalidate();
     }
-    void visitLandmark(Landform type,bool submerged=false) {
-        auto place=world_.findLandmark(type,world_.findLand());
+    void visitLandmark(Landform type,bool submerged=false,std::optional<CaveEntrance> entrance={}) {
+        if(entrance && !world_.modules().enabled(Module::Caves)) {notice("Enable landforms and caves to visit an entrance");return;}
+        auto site=entrance ? world_.caveSite(explorer_.up()) : std::optional<CaveSite>{};
+        Landmark place;
+        if(site && site->karst) place={site->directionAt(0,-95),site->directionAt(0,40),Landform::Karst};
+        else {
+            place=world_.findLandmark(type,world_.findLand());
+            if(type==Landform::Karst) site=world_.caveSite(place.position);
+        }
+        double cavePitch=-3;
+        if(site && site->karst && type==Landform::Karst) {
+            const auto entry=entrance.value_or(CaveEntrance::Hillside);
+            if(entry==CaveEntrance::Doline) {
+                const auto mouth=site->karst->doline;
+                place.position=site->directionAt(mouth.x-19,mouth.z+6);
+                place.lookToward=site->directionAt(mouth.x+13,mouth.z+3);cavePitch=-13;
+            } else if(entry==CaveEntrance::Shaft) {
+                const auto lip=shaftRope(*site).points.front();
+                const auto shaft=site->karst->shaft;
+                place.position=site->directionAt(lip.x,lip.z);
+                place.lookToward=site->directionAt(shaft.x,shaft.z);cavePitch=-25;
+            }
+            nextEntrance_=static_cast<CaveEntrance>((static_cast<unsigned>(entry)+1)%3);
+        }
         if(submerged && inlandLandform(type)) {
             if(const auto patch=world_.landscape()->patch(place.position)) place.position=patch->anchor;
         }
@@ -867,7 +903,7 @@ private:
         const double bearing=std::atan2(dot(look,east(place.position)),dot(look,north(place.position)));
         const double distance=length(place.lookToward-place.position)*world_.config().radius;
         const double rise=world_.elevation(place.lookToward)-explorer_.altitude()-distance*distance/(2*world_.config().radius);
-        const double pitch=(type==Landform::Karst || type==Landform::Grotto) ? radians(-3) : clamp(std::atan2(rise,std::max(1.0,distance))*0.65,radians(-45),radians(30));
+        const double pitch=(type==Landform::Karst || type==Landform::Grotto) ? radians(cavePitch) : clamp(std::atan2(rise,std::max(1.0,distance))*0.65,radians(-45),radians(30));
         explorer_.look(bearing,pitch);
         view_.globe=false; noon(); if(renderer_) renderer_->invalidate();
     }
@@ -926,7 +962,10 @@ private:
             if(view_.captured) captureMouse(false);
             else openSettings();
         }
-        else if(key=='F') explorer_.flying=!explorer_.flying;
+        else if(key=='F') {
+            if(explorer_.onCaveRope()) explorer_.toggleCaveRope(world_);
+            explorer_.flying=!explorer_.flying;
+        }
         else if(key==VK_TAB) {
             endGlobeDrag();captureMouse(false);view_.globe=!view_.globe;
             if(view_.globe) view_.globeCamera.center(explorer_.up());
@@ -1005,6 +1044,17 @@ private:
             else if(*wind<12) next=16;
             else if(*wind<24) next=32;
             simulation_.motion.setWindExperiment(next);
+        }
+        else if(key=='K' && !view_.globe) {
+            if(explorer_.toggleCaveRope(world_)) notice(explorer_.onCaveRope() ? "SHAFT LINE  /  CTRL down   SPACE up   K release" : "Shaft line released");
+            else notice("Reach the shaft lip or the foot of the line on foot");
+        }
+        else if(key=='J' && (GetKeyState(VK_SHIFT)&0x8000)!=0) {
+            const auto entry=nextEntrance_;
+            visitLandmark(Landform::Karst,false,entry);
+            constexpr std::array names{"Hillside entrance","Doline / descending gallery","Open shaft  /  K attach line"};
+            if(const auto site=world_.caveSite(explorer_.up());site && site->karst) notice(names[static_cast<unsigned>(entry)]);
+            else notice("Enable landforms and caves to visit a karst entrance");
         }
         else if(key=='J') {
             constexpr std::array<Landform,5> tour{Landform::Karst,Landform::Canyon,Landform::Mountains,Landform::MountainValley,Landform::Gorge};
@@ -1123,6 +1173,7 @@ private:
     std::optional<POINT> globeClick_;
     unsigned inlandIndex_=0,coastIndex_=0;
     unsigned settingsOpened_=0,settingsSaved_=0,teleportRequests_=0,teleportsConfirmed_=0,seedChanges_=0;
+    CaveEntrance nextEntrance_=CaveEntrance::Hillside;
     std::size_t landmarkIndex_=0;
     std::size_t stormIndex_=0;
     std::size_t riverIndex_=0,snowIndex_=0,forestIndex_=0,phenomenonIndex_=0;

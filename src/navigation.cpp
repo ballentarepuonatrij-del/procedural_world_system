@@ -1,4 +1,5 @@
 #include "planet/navigation.hpp"
+#include "planet/karst.hpp"
 #include "planet/hydrology.hpp"
 #include <stdexcept>
 
@@ -9,7 +10,7 @@ void Explorer::teleport(const World& world, Vec3 position,const Hydrology* water
     altitude_ = (water ? water->ground(world,up_) : world.surface(up_)) + eyeHeight;
     if(water) altitude_+=water->snow.walkingDepth(up_);
     verticalSpeed_ = 0; grounded_ = true; jumpHeld_ = false;
-    underground_=false; cave_=world.caveSite(up_);
+    ropeDistance_=-1; underground_=false; cave_=world.caveSite(up_);
     const auto liquid=liquidAt(world,water,nullptr,up_);
     swimming_=liquid.present && liquid.depth>eyeHeight; underwater_=false; swimVelocity_={};swimDrive_={};
     if(swimming_) { altitude_=liquid.level+0.22; grounded_=false; }
@@ -26,9 +27,36 @@ void Explorer::look(double horizontal, double vertical) {
     heading_ = normalized(rotate(heading_,up_,-horizontal));
     pitch_ = clamp(pitch_+vertical,-radians(88),radians(88));
 }
+bool Explorer::toggleCaveRope(const World& world) {
+    if(onCaveRope()) { ropeDistance_=-1;return true; }
+    cave_=world.caveSite(up_);
+    if(flying || !cave_ || !cave_->karst) return false;
+    auto boots=cave_->local(up_);boots.y=altitude_-eyeHeight;
+    const auto rope=shaftRope(*cave_);
+    const double nearest=rope.nearest(boots);
+    if(length(boots-rope.at(nearest))>3.5) return false;
+    ropeDistance_=nearest;
+    return true;
+}
 void Explorer::update(const World& world, const Input& input, double dt,const Hydrology* water,const WaterMotion* motion,const Flora* flora,bool wavesMoving) {
     if (!std::isfinite(dt) || dt < 0 || dt > 10) throw std::invalid_argument("Invalid navigation timestep");
     cave_=world.caveSite(up_);
+    if(onCaveRope()) {
+        if(flying || !cave_ || !cave_->karst) ropeDistance_=-1;
+        else {
+            const auto rope=shaftRope(*cave_);const double end=rope.length();
+            ropeDistance_=clamp(ropeDistance_-clamp(input.vertical,-1.,1.)*(input.sprint ? 4.5 : 2.8)*dt,0.,end);
+            const auto boots=rope.at(ropeDistance_);
+            up_=cave_->directionAt(boots.x,boots.z);heading_=normalized(heading_-up_*dot(heading_,up_));
+            altitude_=boots.y+eyeHeight;verticalSpeed_=0;
+            grounded_=false;underground_=false;swimming_=false;underwater_=false;swimDrive_={};swimVelocity_={};
+            jumpHeld_=input.jump;
+            if((input.vertical>0 && ropeDistance_==0) || (input.vertical<0 && ropeDistance_==end)) {
+                ropeDistance_=-1;grounded_=true;
+            }
+            return;
+        }
+    }
     unsigned modules=0;
     for(unsigned i=0;i<moduleCount;++i)
         if(world.modules().enabled(static_cast<Module>(i))) modules|=1U<<i;
@@ -97,15 +125,15 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
     }
     const auto advancedLiquid=angle>0 ? liquidAt(world,water,motion,up_) : liquid;
     const auto liquidFor=[&](Vec3 p)->const LiquidSample& {return length(p-previous)<1e-15 ? liquid : advancedLiquid;};
-    struct Space { double floor,ceiling; bool roof; };
+    struct Space { double floor,ceiling; bool roof,inCavity; };
     const auto column=[&](Vec3 p) {
         const double surface=water ? water->ground(world,p) : world.elevation(p);
-        Space result{surface+(water ? water->snow.walkingDepth(p) : 0),1e8,false};
+        Space result{surface+(water ? water->snow.walkingDepth(p) : 0),1e8,false,false};
         if(cave_) {
-            const auto c=cave_->column(p);
+            const auto c=cave_->passage(p);
             if(c.valid() && c.floor<surface) {
-                if(c.ceiling>=surface) result.floor=c.floor;
-                else if(underground_ || altitude_<surface-0.10) result={c.floor,c.ceiling,true};
+                if(c.ceiling>=surface) result={c.floor,1e8,false,true};
+                else if(underground_ || altitude_<surface-0.10) result={c.floor,c.ceiling,true,true};
             }
         }
         return result;
@@ -121,7 +149,7 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
                 // phase change must not teleport or trap the observer in a slab.
             }
         }
-        if(cave_) for(const auto offset:{east(p)*0.28,-east(p)*0.28,north(p)*0.28,-north(p)*0.28}) {
+        if(space.inCavity) for(const auto offset:{east(p)*0.28,-east(p)*0.28,north(p)*0.28,-north(p)*0.28}) {
             const auto other=column(normalized(p+offset/world.config().radius));
             space.floor=std::max(space.floor,other.floor); space.ceiling=std::min(space.ceiling,other.ceiling); space.roof=space.roof || other.roof;
         }

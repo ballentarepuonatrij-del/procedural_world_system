@@ -28,6 +28,8 @@
     <Import Project="PlanetLab.Common.props" />
   </ImportGroup>
   <ItemGroup>
+    <ClCompile Include="..\src\karst.cpp" />
+    <ClCompile Include="..\src\cave_mesh.cpp" />
     <ClCompile Include="..\src\caustics.cpp" />
     <ClCompile Include="..\src\deer_mesh.cpp" />
     <ClCompile Include="..\src\detail_mesh.cpp" />
@@ -86,6 +88,7 @@
     <ClInclude Include="..\include\planet\grass.hpp" />
     <ClInclude Include="..\include\planet\hydrology.hpp" />
     <ClInclude Include="..\include\planet\ice.hpp" />
+    <ClInclude Include="..\include\planet\karst.hpp" />
     <ClInclude Include="..\include\planet\landforms.hpp" />
     <ClInclude Include="..\include\planet\landscape.hpp" />
     <ClInclude Include="..\include\planet\leaf_spray.hpp" />

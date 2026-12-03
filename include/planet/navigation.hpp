@@ -11,6 +11,9 @@ class Explorer {
 public:
     explicit Explorer(const World& world);
     void update(const World& world, const Input& input, double dt,const Hydrology* water=nullptr,const WaterMotion* motion=nullptr,const Flora* flora=nullptr,bool wavesMoving=true);
+    bool toggleCaveRope(const World& world);
+    const CaveSite* nearbyCave() const { return cave_ ? &*cave_ : nullptr; }
+    bool onCaveRope() const { return ropeDistance_>=0; }
     void updateImmersion(const LiquidSample& liquid);
     void look(double horizontal, double vertical);
     void teleport(const World& world, Vec3 direction,const Hydrology* water=nullptr);
@@ -40,6 +43,7 @@ private:
     double obstacleFloraDay_=-1;
     bool obstacleYoung_=false;
     std::optional<CaveSite> cave_;
+    double ropeDistance_=-1;
     Vec3 up_, heading_;
     Vec3 swimVelocity_{},swimDrive_{};
     double altitude_ = 0, pitch_ = 0, verticalSpeed_ = 0;

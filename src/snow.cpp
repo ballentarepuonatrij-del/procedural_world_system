@@ -116,19 +116,23 @@ Vec3 Snow::directionAt(double x,double z) const {return normalized(anchor_+(east
 SnowCell Snow::makeCell(const World& w,int x,int z) const {
     const auto p=directionAt(x*spacing,z*spacing);const auto s=w.sample(p,solar_);
     SnowCell c;c.bed=s.elevation;c.solid=!s.ocean && !s.freshwater;
-    if(const auto cave=w.caveSite(p);cave && cave->protectedGround(p)) c.solid=false;
+    if(const auto cave=w.caveSite(p);cave && cave->exposedRock(p)>.4) c.solid=false;
     c.vegetation=forestBiome(s.biome) ? .75 : s.biome==Biome::Grassland ? .3 : .08;
     if(c.solid) {c.depth=referenceSnowDepth(s);c.swe=c.depth*.25;}
     return c;
 }
-void Snow::restoreRiverGeometry(const World& w) {
-    if(!initialized_ || !(geometry_&(1U<<static_cast<unsigned>(Module::Rivers)))) return;
+void Snow::restoreTerrainGeometry(const World& w,bool legacyRivers,bool legacyKarst) {
+    const bool updateRivers=legacyRivers && (geometry_&(1U<<static_cast<unsigned>(Module::Rivers)));
+    if(!initialized_ || (!updateRivers && !(legacyKarst && (geometry_&(1U<<static_cast<unsigned>(Module::Landforms)))))) return;
     World reference=w;
     for(auto m:{Module::Terrain,Module::Ocean,Module::Landforms,Module::Caves,Module::Rivers,Module::InlandWaters})
         reference.modules().set(m,(geometry_&(1U<<static_cast<unsigned>(m)))!=0);
     reference.modules().set(Module::Climate,true);reference.modules().set(Module::Atmosphere,true);
     const double before=grid_.waterVolume();
+    bool changed=false;
     const auto restore=[&](SnowCell& cell,int x,int z) {
+        if(!updateRivers && !reference.nearKarst(directionAt(x*spacing,z*spacing))) return;
+        changed=true;
         const auto terrain=makeCell(reference,x,z);
         if(terrain.solid!=cell.solid) cell=terrain;
         else {cell.bed=terrain.bed;cell.vegetation=terrain.vegetation;}
@@ -138,6 +142,7 @@ void Snow::restoreRiverGeometry(const World& w) {
         restore(grid_.cells[i],originX_+x,originZ_+z);
     }
     for(auto& [key,cell]:cache_) restore(cell,key.first,key.second);
+    if(!changed) return;
     displayDepth_.resize(grid_.cells.size());
     for(std::size_t i=0;i<displayDepth_.size();++i) displayDepth_[i]=grid_.cells[i].depth;
     totals_.domainM3+=grid_.waterVolume()-before;++revision_;

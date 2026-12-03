@@ -1,4 +1,5 @@
 #include "planet/state.hpp"
+#include "planet/karst.hpp"
 #include "planet/file_io.hpp"
 #include "planet/globe_camera.hpp"
 #include <bit>
@@ -11,7 +12,7 @@
 namespace planet {
 namespace {
 // Increment the format version in both readers and writer when changing field order, types or module count.
-constexpr std::uint32_t currentVersion=3;
+constexpr std::uint32_t currentVersion=4;
 constexpr std::size_t maximumFile=64*1024*1024,maximumAllocation=128*1024*1024,headerSize=28;
 constexpr std::array<unsigned char,8> magic{'P','L','S','T','A','T','E',0};
 void check(bool value,const char* message) {if(!value) throw std::invalid_argument(message);}
@@ -85,6 +86,7 @@ public:
     static void fields(Archive& a,CaveSite& v) {a(v.id,v.anchor,v.forward,v.right,v.radius,v.base,v.coastal,v.nodes,v.links);for(auto link:v.links)check(link[0]<v.nodes.size() && link[1]<v.nodes.size(),"Invalid saved cave graph");}
     static void fields(Archive& a,Explorer& v) {
         a(v.flying,v.flightSpeed,v.obstacles_,v.obstacleAnchor_,v.obstacleSeed_,v.obstacleModules_,v.obstacleFloraDay_,v.obstacleYoung_,v.cave_,v.up_,v.heading_,v.swimVelocity_,v.altitude_,v.pitch_,v.verticalSpeed_,v.grounded_,v.jumpHeld_,v.underground_,v.swimming_,v.underwater_);
+        if(a.version>=4) {a(v.ropeDistance_);check(v.ropeDistance_==-1 || (v.ropeDistance_>=0 && v.ropeDistance_<130),"Invalid saved shaft line");}
         unit(v.up_);unit(v.heading_);check(std::abs(dot(v.up_,v.heading_))<1e-6 && std::abs(v.pitch_)<=pi/2 && v.flightSpeed>=1 && v.flightSpeed<=20000 && v.altitude_>=-100000 && v.altitude_<=1e9,"Invalid saved explorer");
     }
     static void fields(Archive& a,WeatherCell& v) {a(v.vapour,v.cloud,v.temperature,v.wind,v.uplift,v.rainRate);check(v.vapour>=0 && v.cloud>=0 && v.temperature>0,"Invalid saved weather cell");}
@@ -165,6 +167,38 @@ public:
         auto state=std::make_unique<LoadedState>(config,modules,direction(radians(meta.latitude),radians(meta.longitude)),session.seconds);
         state->session=session;state->metadata=meta;a(state->explorer,state->simulation);check(a.cursor==a.input.size(),"Unexpected trailing save data");
         const auto p=state->explorer.up();check(std::abs(degrees(latitude(p))-meta.latitude)<1e-7 && std::abs(degrees(longitude(p))-meta.longitude)<1e-7,"Inconsistent saved observer");
+        auto& explorer=state->explorer;
+        if(format<4) explorer.cave_=state->world.caveSite(p);
+        else if(explorer.cave_ && !explorer.cave_->coastal) generateKarst(*explorer.cave_);
+        if(format<4 && explorer.underground_ && explorer.cave_ && explorer.cave_->coastal) {
+            const auto& site=*explorer.cave_;
+            const auto before=site.local(p);
+            explorer.up_=site.directionAt(before.x+site.seaGalleryOffset(before.z),before.z);
+            explorer.heading_=normalized(explorer.heading_-explorer.up_*dot(explorer.heading_,explorer.up_));
+            explorer.obstacleAnchor_={};
+        }
+        if(format<4 && explorer.underground_ && explorer.cave_ && explorer.cave_->karst) {
+            // Legacy galleries can move sideways. Keep the saved horizontal position
+            // when it is still habitable; otherwise recover onto the nearest passage.
+            const auto& site=*explorer.cave_;
+            auto c=site.passage(p);
+            if(!c.valid() || c.ceiling-c.floor<Explorer::eyeHeight+.8 || c.field<.18) {
+                const auto old=site.local(p);double best=1e20;Vec3 target=p;
+                for(const auto& route:site.karst->passages) {
+                    const double t=clamp(((old.x-route.a.x)*route.dx+(old.z-route.a.z)*route.dz)*route.inverseLengthSquared,0.,1.);
+                    const double x=route.a.x+t*route.dx,z=route.a.z+t*route.dz,d=std::hypot(old.x-x,old.z-z);
+                    if(d<best) {best=d;target=site.directionAt(x,z);}
+                }
+                explorer.up_=target;explorer.heading_=normalized(explorer.heading_-target*dot(explorer.heading_,target));
+                c=site.passage(target);explorer.obstacleAnchor_={};
+            }
+            explorer.altitude_=clamp(explorer.altitude_,c.floor+Explorer::eyeHeight,c.ceiling-.25);
+            explorer.underground_=c.ceiling<state->world.elevation(explorer.up());
+        }
+        if(explorer.onCaveRope()) {
+            check(explorer.cave_ && explorer.cave_->karst && !explorer.flying &&
+                  explorer.ropeDistance_<=shaftRope(*explorer.cave_).length(),"Missing saved shaft line");
+        }
         state->simulation.motion.circulation_=state->simulation.motion.globalFlow_ ? state->world.waterNetwork() : nullptr;
         auto& motion=state->simulation.motion;
         if(format<3 && motion.initialized_) {
@@ -179,7 +213,7 @@ public:
         }
         motion.prepareSurface();
         if(format==1) state->simulation.water.restoreLegacyIce(state->world);
-        state->simulation.water.restoreRiverGeometry(state->world);
+        state->simulation.water.restoreTerrainGeometry(state->world,format<4);
         return state;
     }
 };

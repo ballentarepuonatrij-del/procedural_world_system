@@ -75,7 +75,7 @@ public:
     double cellZ(int z) const {return (originZ_+z)*spacing;}
 private:
     SnowCell makeCell(const World& world,int x,int z) const;
-    void restoreRiverGeometry(const World& world);
+    void restoreTerrainGeometry(const World& world,bool legacyRivers,bool legacyKarst);
     void move(const World& world,Vec3 observer,int x,int z,bool reset);
     Config config_;
     Vec3 anchor_,east_,north_;

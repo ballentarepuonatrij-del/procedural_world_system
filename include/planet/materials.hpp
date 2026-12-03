@@ -11,7 +11,7 @@ struct SurfaceMaterial {
 struct MaterialSample { Color albedo; SurfaceMaterial surface; };
 MaterialSample surfaceMaterial(const Sample& sample,Vec3 worldPosition,double upNormal,
                                double snowDepth,const GroundSample& ground,std::uint64_t seed,
-                               bool biomes=true,bool sheltered=false,const World* geology=nullptr);
+                               bool biomes=true,double exposedRock=0,const World* geology=nullptr);
 double materialWetness(double saturation,double waterDepth);
 Color wetMaterialColor(Color dry,const SurfaceMaterial& material);
 double materialRoughness(const SurfaceMaterial& material);

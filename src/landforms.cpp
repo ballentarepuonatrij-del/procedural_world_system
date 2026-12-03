@@ -1,4 +1,4 @@
-#include "planet/landforms.hpp"
+#include "planet/karst.hpp"
 #include "planet/model.hpp"
 #include "planet/rivers.hpp"
 #include "planet/landscape.hpp"
@@ -91,11 +91,7 @@ CaveSite makeCave(CaveAddress address,double radius,double base) {
     const double angle=tau*randomUnit(address.id+3);
     site.forward=north(site.anchor)*std::cos(angle)+east(site.anchor)*std::sin(angle);
     site.right=normalized(cross(site.forward,site.anchor));
-    const double twist=6*(randomUnit(address.id+4)-0.5);
-    site.nodes={{{0,-65,4,8,6},{0,-25,4,8,6},{10+twist,25,2,9,6},
-                 {-14,70,0,12,7},{5+twist,125,-3,9,6},{20,190,-7,12,8},{0,250,-8,27,14},
-                 {-40,110,-2,7,5},{-65,165,-5,10,7},{-52,205,-6,18,10}}};
-    site.links={{{0,1},{1,2},{2,3},{3,4},{4,5},{5,6},{3,7},{7,8},{8,9}}};
+    generateKarst(site);
     return site;
 }
 Vec3 CaveSite::directionAt(double x,double z) const { return normalized(anchor+(right*x+forward*z)/radius); }
@@ -107,8 +103,9 @@ Vec3 CaveSite::local(Vec3 unit) const {
 double CaveSite::cover(Vec3 unit,double original) const {
     if(coastal) return original;
     const auto p=local(unit);
-    const double mask=(1-smoothstep(95,190,std::abs(p.x)))*smoothstep(-140,-85,p.z)*(1-smoothstep(380,500,p.z));
-    const double height=68*smoothstep(-40,65,p.z)*(1-smoothstep(310,410,p.z));
+    const double mask=(1-smoothstep(150,225,std::abs(p.x)))*smoothstep(-140,-85,p.z)*(1-smoothstep(380,500,p.z));
+    if(mask<=0 || !karst) return original;
+    const double height=karst->surface(p.x,p.z);
     return mix(original,base+height,mask);
 }
 CaveColumn CaveSite::column(Vec3 unit) const { const auto p=local(unit); return columnLocal(p.x,p.z); }
@@ -116,9 +113,20 @@ double CaveSite::skyView(Vec3 unit) const {
     // The first gallery opens to daylight. Successive bends and wall absorption attenuate the sky.
     const auto p=local(unit);const auto& portal=nodes[1];
     const double depth=std::max(0.,p.z-portal.z),offset=std::max(0.,std::abs(p.x-portal.x)-portal.width);
-    return std::exp(-std::hypot(depth,offset)/(1.35*portal.width));
+    const double entrance=std::exp(-std::hypot(depth,offset)/(1.35*portal.width));
+    return karst ? std::max(entrance,karst->skylight(p.x,p.z)) : entrance;
+}
+double CaveSite::seaGalleryOffset(double z) const {
+    const double phase=tau*randomUnit(id+154);
+    return smoothstep(-30,60,z)*((5.+4*smoothstep(80,140,z))*std::sin(.079*z+phase)+
+                                3.2*std::sin(.045*z-phase));
 }
 CaveColumn CaveSite::columnLocal(double x,double z) const {
+    if(karst) return karst->column(x,z,base);
+    if(coastal) {
+        if(std::abs(x)>112 || z < -88 || z>236) return {base,base,-2};
+        x-=seaGalleryOffset(z);
+    }
     CaveColumn result{base,base,-1e20}; double nearestY=base;
     double low=std::numeric_limits<double>::infinity(),high=-low;
     for(const auto link:links) {
@@ -138,7 +146,32 @@ CaveColumn CaveSite::columnLocal(double x,double z) const {
     result.ceiling=std::isfinite(high) ? high : nearestY;
     return result;
 }
-bool CaveSite::protectedGround(Vec3 unit) const { const auto p=local(unit); return std::abs(p.x)<110 && p.z>-85 && p.z<290; }
+CaveColumn CaveSite::passage(Vec3 unit) const {
+    const auto p=local(unit);
+    auto c=columnLocal(p.x,p.z);
+    if(karst && c.valid()) karst->obstruct(c,p.x,p.z);
+    return c;
+}
+bool CaveSite::protectedGround(Vec3 unit) const {
+    const auto p=local(unit);
+    return p.x>(coastal ? -110 : -150) && p.x<110 && p.z>-85 && p.z<295;
+}
+double CaveSite::exposedRock(Vec3 unit) const {
+    if(!karst) return protectedGround(unit) ? 1. : 0.;
+    const auto p=local(unit);
+    if(p.x < -160 || p.x>110 || p.z < -90 || p.z>205) return 0;
+    const auto& k=*karst;
+    const double portal=1-smoothstep(.64,1.2,std::hypot(p.x/26,(p.z+23)/55));
+    const double doline=1-smoothstep(12,30,std::hypot(p.x-k.doline.x,(p.z-k.doline.z)*1.12));
+    const double shaft=1-smoothstep(k.shaftRadius+1,k.shaftRadius+12,std::hypot(p.x-k.shaft.x,p.z-k.shaft.z));
+    return std::max({portal,doline,shaft});
+}
+bool World::nearKarst(Vec3 unit) const {
+    const auto address=caveAddress(unit,config_.radius,config_.seed);
+    if(!address.eligible || length(unit-address.anchor)*config_.radius>550) return false;
+    const auto site=caveSite(unit,550,false);
+    return site && !site->coastal;
+}
 std::optional<CaveSite> World::caveSite(Vec3 p,double reach,bool requireEnabled) const {
     if(!modules_.enabled(Module::Landforms) || (requireEnabled && !modules_.enabled(Module::Caves))) return {};
     if(const auto patch=landscape()->patch(p)) {

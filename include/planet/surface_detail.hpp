@@ -16,6 +16,9 @@ struct SurfaceObject {
     FlowerCycle flowerCycle;
     FlowerState flowers;
     double waterDepth=0; // reference depth at the fixed root; floating leaves use this offset
+    float competition=0; // establishment shade from neighbouring canopy stems, 0..1
+    bool recruit=false; // starts in the young cohort and ages on the shared flora clock
+    double crownCompetition() const;
     double collisionRadius() const;
     double collisionHeight() const;
     unsigned lianas() const;
@@ -30,7 +33,7 @@ std::vector<SurfaceObject> surfaceObjects(const World& world, Vec3 center,
 // regenerating the planet or moving roots as the observer moves.
 std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double radius,bool groundCover=true);
 struct TreeProxySite {SurfaceObject tree;float weight;int stride;bool woodland=false;};
-double treeModelRange(std::uint64_t id);
+double treeModelRange(const SurfaceObject& tree);
 class DistantTreeCatalogue {
 public:
     DistantTreeCatalogue(const World& world,Vec3 center);

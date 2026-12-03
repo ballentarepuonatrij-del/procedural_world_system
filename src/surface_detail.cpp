@@ -1,5 +1,6 @@
 #include "planet/surface_detail.hpp"
 #include "planet/rivers.hpp"
+#include "forest_stand.hpp"
 #include <stdexcept>
 
 namespace planet {
@@ -52,8 +53,12 @@ Landmark findGrove(const World& world) {
         if(std::count_if(sites.begin(),sites.end(),[](const auto& o){return o.kind==DetailKind::Tree;})<8) continue;
         for(const auto& tree:sites) if(tree.kind==DetailKind::Tree && grownObject(tree).height>6) {
             const auto start=normalized(tree.up-north(tree.up)*(25/world.config().radius));
-            if(std::abs(world.elevation(start)-tree.elevation)<6 && world.elevation(start)>world.config().seaLevel+2)
-                return {start,tree.up,world.relief(start).type};
+            const double elevation=world.elevation(start);
+            if(std::abs(elevation-tree.elevation)>=6 || elevation<=world.config().seaLevel+2 || world.surface(start)>elevation+.05) continue;
+            const auto nearby=surfaceObjects(world,start,6,false);
+            if(std::none_of(nearby.begin(),nearby.end(),[&](const auto& o) {
+                return o.collisionRadius()>0 && length(o.up-start)*world.config().radius<o.collisionRadius()+1;
+            })) return {start,tree.up,world.relief(start).type};
         }
     }
     return {home,home,Landform::Lowland};
@@ -83,14 +88,18 @@ Landmark findForest(const World& world,Biome biome,double seconds) {
             const double range=std::max(25.,target->height*.65);
             const auto p=normalized(target->up+axis*(range/world.config().radius));
             const auto h=world.climatology(p);if(h.biome!=biome || h.freshwater || std::abs(h.elevation-target->elevation)>range*.3) continue;
-            bool clear=true;for(const auto& tree:trees) if(length(tree.up-p)*world.config().radius<tree.collisionRadius()+1) {clear=false;break;}
+            const auto nearby=surfaceObjects(world,p,6,false);
+            bool clear=true;for(const auto& tree:nearby) if(tree.collisionRadius()>0 && length(tree.up-p)*world.config().radius<tree.collisionRadius()+1) {clear=false;break;}
             if(clear && !world.caveSite(p)) return {p,target->up,h.landform};
         }
     }
     throw std::runtime_error("No accessible mature forest of this type was found");
 }
+double SurfaceObject::crownCompetition() const {
+    return competition*smoothstep(.15,.80,plant.size);
+}
 double SurfaceObject::collisionRadius() const {
-    if(kind==DetailKind::Tree) return height*(species==Species::Redwood || species==Species::Kapok || species==Species::StranglerFig ? .033 : species==Species::Palm ? .014 : .025);
+    if(kind==DetailKind::Tree) return height*(1-.28*crownCompetition())*(species==Species::Redwood || species==Species::Kapok || species==Species::StranglerFig ? .033 : species==Species::Palm ? .014 : .025);
     return kind==DetailKind::Rock ? radius*0.8 : 0;
 }
 double SurfaceObject::collisionHeight() const {
@@ -102,9 +111,16 @@ unsigned SurfaceObject::lianas() const {
 }
 SurfaceObject grownObject(SurfaceObject object,const Flora* flora) {
     if(object.species==Species::None) return object;
-    object.plant=plantState(object.species,object.id,flora ? flora->days() : 0,object.suitability,flora && flora->young());
+    object.plant=plantState(object.species,object.id,flora ? flora->days() : 0,object.suitability*(object.recruit ? 1-.22*object.competition : 1),flora && flora->young(),object.recruit);
     object.flowers=flowerState(object.species,object.plant,object.flowerCycle,flora ? flora->calendarDay() : 79);
     object.height*=object.plant.size; object.radius*=object.plant.size;
+    if(object.competition>0) {
+        const double pressure=object.crownCompetition();
+        const bool giant=object.species==Species::Redwood || object.species==Species::Kapok;
+        const bool understory=object.species==Species::TreeFern || object.species==Species::Bamboo || object.species==Species::Palm;
+        object.height*=1+(giant ? .20 : understory ? .14 : .55)*pressure;
+        object.radius*=1-.15*pressure;
+    }
     return object;
 }
 std::vector<SurfaceObject> surfaceObjects(const World& world,Vec3 center,double radius,bool groundCover,const Flora* flora) {
@@ -119,11 +135,15 @@ static std::vector<SurfaceObject> collectSites(const World& world,Vec3 center,do
     center=normalized(center);
     const double planetRadius=world.config().radius;
     const auto seed=world.config().seed;
+    const bool resolve=stride==1 && world.modules().enabled(Module::Biomes);
+    const double halo=resolve ? crownReach+rootSpacing : 0.;
+    std::vector<ForestCandidate> candidates;
     const Noise patches(seed^0x7ace1359ULL);
     constexpr std::array<Vec3,6> faces{{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
     for(unsigned layer=0;layer<3;++layer) {
         if((layer==1 && !groundCover) || (layer==2 && !world.modules().enabled(Module::Biomes))) continue;
-        const double reach=layer==1 ? std::min(radius,80.0) : radius;
+        const double margin=layer==1 ? 0. : halo+(resolve && layer==2 ? seedReach : 0.);
+        const double reach=layer==1 ? std::min(radius,80.0) : radius+margin;
         const double cell=layer==0 ? 24.0 : layer==1 ? 5.0 : 16.0;
         for(std::size_t faceIndex=0;faceIndex<faces.size();++faceIndex) {
             const Vec3 face=faces[faceIndex];
@@ -154,7 +174,7 @@ static std::vector<SurfaceObject> collectSites(const World& world,Vec3 center,do
                 if(px < -planetRadius || px>=planetRadius || py < -planetRadius || py>=planetRadius) continue;
                 const Vec3 p=normalized(face*planetRadius+right*px+down*py);
                 const double distance=length(p-center)*planetRadius;
-                if(distance>reach || distance<=minimum) continue;
+                if(distance>reach || distance<=minimum-margin) continue;
                 // Correct the cube projection's area distortion statistically.
                 const double area=std::pow(dot(p,face),3);
                 if(randomUnit(id+2)>area) continue;
@@ -243,8 +263,27 @@ static std::vector<SurfaceObject> collectSites(const World& world,Vec3 center,do
                     object.evergreen=coniferSpecies(object.species);
                     if(!treesOnly) object.flowerCycle=flowerCycle(object.species,id,world.config(),p,habitat);
                 }
-                result.push_back(object);if(forests) forests->push_back(woods);
+                if(resolve) {
+                    candidates.push_back({object,woods});
+                    if(layer==2 && object.kind==DetailKind::Tree)
+                        addForestCohort(world,object,forestClosure(patches,p,planetRadius),!treesOnly,candidates);
+                } else {
+                    if(woods && object.kind==DetailKind::Tree)
+                        object.competition=static_cast<float>(.30+.58*forestClosure(patches,p,planetRadius));
+                    result.push_back(object);
+                    if(forests) forests->push_back(woods);
+                }
             }
+        }
+    }
+    if(resolve) {
+        resolveForestCrowns(candidates,center,radius+halo+2*seedReach,planetRadius);
+        result.reserve(candidates.size());
+        for(const auto& c:candidates) {
+            const double distance=length(c.site.up-center)*planetRadius;
+            if(!c.retained || distance>radius || distance<=minimum) continue;
+            result.push_back(c.site);
+            if(forests) forests->push_back(c.woodland);
         }
     }
     return result;
@@ -254,12 +293,21 @@ std::vector<SurfaceObject> surfaceSites(const World& world,Vec3 center,double ra
         throw std::invalid_argument("Surface detail requires a finite direction and radius in (0,600] m");
     return collectSites(world,center,radius,groundCover,1,-1,false);
 }
-double treeModelRange(std::uint64_t id) {return 245+110*randomUnit(id+947);}
+double treeModelRange(const SurfaceObject& tree) {
+    const double variation=randomUnit(tree.id+947);
+    const double openRange=245+110*variation;
+    const double forestRange=clamp(54+1.5*tree.height,65.,145.)+26*variation;
+    return mix(openRange,forestRange,std::max(tree.recruit ? 1. : 0.,smoothstep(.06,.48,tree.competition)));
+}
 namespace {
 struct TreeBand {double low,solid,fade,high;int stride;};
 constexpr std::array<TreeBand,5> treeBands{{{0,0,600,780,1},{600,780,1400,1750,3},
     {1400,1750,2800,3400,6},{2800,3400,5400,6500,12},{5400,6500,9300,11500,24}}};
+constexpr std::array<TreeBand,2> forestEdgeBands{{{0,0,420,550,1},{420,550,1400,1750,3}}};
 constexpr double catalogueMargin=320;
+TreeBand treeBand(std::size_t level,bool forest) {
+    return forest && level<forestEdgeBands.size() ? forestEdgeBands[level] : treeBands[level];
+}
 unsigned habitatModules(const World& world) {
     unsigned mask=0;
     for(unsigned i=0;i<moduleCount;++i) if(world.modules().enabled(static_cast<Module>(i))) mask|=1U<<i;
@@ -272,9 +320,16 @@ DistantTreeCatalogue::DistantTreeCatalogue(const World& world,Vec3 center)
     for(std::size_t level=0;level<treeBands.size();++level) {
         const auto b=treeBands[level];
         std::vector<bool> forests;
-        const auto sites=collectSites(world,center,b.high+catalogueMargin,false,b.stride,b.low-catalogueMargin,true,&forests);
+        const auto woods=treeBand(level,true);
+        const auto sites=collectSites(world,center,std::max(b.high,woods.high)+catalogueMargin,false,b.stride,
+                                      std::min(b.low,woods.low)-catalogueMargin,true,&forests);
         sites_[level].reserve(sites.size());
-        for(std::size_t i=0;i<sites.size();++i) sites_[level].push_back({sites[i],1,b.stride,forests[i]});
+        for(std::size_t i=0;i<sites.size();++i) {
+            const double range=length(sites[i].up-center)*config_.radius;
+            const auto band=treeBand(level,forests[i]);
+            if(range<band.high+catalogueMargin && range>=band.low-catalogueMargin)
+                sites_[level].push_back({sites[i],1,b.stride,forests[i]});
+        }
     }
 }
 bool DistantTreeCatalogue::covers(const World& world,Vec3 observer) const {
@@ -283,8 +338,8 @@ bool DistantTreeCatalogue::covers(const World& world,Vec3 observer) const {
 std::vector<TreeProxySite> DistantTreeCatalogue::visible(Vec3 observer,bool nearModels) const {
     std::vector<TreeProxySite> result;
     for(std::size_t level=0;level<treeBands.size();++level) {
-        const auto b=treeBands[level];
         for(const auto& site:sites_[level]) {
+            const auto b=treeBand(level,site.woodland);
             const double range=length(site.tree.up-observer)*config_.radius;
             if((nearModels && range<=420) || range>=b.high || range<b.low) continue;
             const double weight=(level ? smoothstep(b.low,b.solid,range) : 1)*(1-smoothstep(b.fade,b.high,range));

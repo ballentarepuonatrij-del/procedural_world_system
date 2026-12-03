@@ -206,12 +206,13 @@ private:
         const bool upright=plant.species==Species::Birch || plant.species==Species::Alder;
         const bool emergent=tropicalCanopy(plant.species);
         const auto kind=hanging || upright || umbrella ? LeafSpray::Narrow : LeafSpray::Broad;
-        const int levels=plant.plant.stage==GrowthStage::Seedling ? 5 : 9;
+        const bool sapling=plant.plant.stage==GrowthStage::Seedling || (plant.plant.stage==GrowthStage::Juvenile && plant.plant.size<.23);
+        const int levels=sapling ? 5 : 9;
         const bool vines=!far && plant.lianas()>0;
         const auto& flowers=plant.flowers;
         const bool flowering=flowerTraits(plant.species).form!=FlowerForm::None &&
             std::max({flowers.buds,flowers.bloom,flowers.seeds})>=.015;
-        const double base=umbrella ? .43 : emergent ? .52 : upright ? .34 : .29;
+        const double base=mix(umbrella ? .43 : emergent ? .52 : upright ? .34 : .29,emergent ? .69 : .60,plant.crownCompetition());
         const double startAngle=tau*randomUnit(seed+4);
         for(int level=0;level<levels;level+=(far ? 2 : 1)) {
             const auto key=hash64(seed+static_cast<unsigned>(level));
@@ -230,7 +231,7 @@ private:
             if(far) twigMesh(branch,plant.collisionRadius()*(.54-.24*fraction));
             else limbMesh(branch,plant.collisionRadius()*(.54-.24*fraction),4,level%2==0);
             if(vines) joints.vineAnchors.push_back(branch.at(.72));
-            const int forks=far ? 2 : 3;
+            const int forks=sapling ? (far ? 1 : 2) : (far ? 2 : 3);
             for(int fork=0;fork<forks;++fork) {
                 const auto twigKey=hash64(key+static_cast<unsigned>(fork));
                 const double sign=(fork%2==0 ? 1. : -1.);
@@ -245,7 +246,7 @@ private:
                 else twigMesh(twig,plant.collisionRadius()*.15);
                 const double shoot=(span*.51+h*.027)*(far ? 1.38 : 1.);
                 const double pitch=hanging ? -1.9 : umbrella ? .20 : upright ? .73 : .47;
-                const int sprays=far ? 2 : 4;
+                const int sprays=far || sapling ? 2 : 4;
                 for(int i=0;i<sprays;++i) {
                     const auto sprayKey=hash64(twigKey+static_cast<unsigned>(i));
                     const double az=forkAngle+(i%2==0 ? 1 : -1)*(.46+randomUnit(sprayKey)*.81);
@@ -272,13 +273,14 @@ private:
 
     void conifer(const Limb& trunk) {
         const bool tall=plant.species==Species::Redwood,pine=plant.species==Species::Pine;
-        const double skirt=tall ? .44 : pine ? .31 : .17;
-        const int layers=plant.plant.stage==GrowthStage::Seedling ? 3 : 6;
+        const double skirt=mix(tall ? .44 : pine ? .31 : .17,tall ? .62 : .53,plant.crownCompetition());
+        const bool sapling=plant.plant.stage==GrowthStage::Seedling || (plant.plant.stage==GrowthStage::Juvenile && plant.plant.size<.23);
+        const int layers=sapling ? 3 : 6;
         for(int layer=0;layer<layers;++layer) {
             const auto whorl=hash64(seed+static_cast<unsigned>(layer));
             const double fraction=static_cast<double>(layer)/(layers-1);
             const double turn=goldenAngle*layer+randomUnit(whorl)*.76;
-            const int spokes=plant.plant.stage==GrowthStage::Seedling ? 4 : 6;
+            const int spokes=sapling ? 4 : 6;
             for(int spoke=0;spoke<spokes;spoke+=(far ? 2 : 1)) {
                 const auto key=hash64(whorl+static_cast<unsigned>(spoke));
                 const double angle=turn+tau*spoke/spokes+.25*(randomUnit(key)-.5);

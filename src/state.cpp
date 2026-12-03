@@ -12,7 +12,7 @@
 namespace planet {
 namespace {
 // Increment the format version in both readers and writer when changing field order, types or module count.
-constexpr std::uint32_t currentVersion=4;
+constexpr std::uint32_t currentVersion=5;
 constexpr std::size_t maximumFile=64*1024*1024,maximumAllocation=128*1024*1024,headerSize=28;
 constexpr std::array<unsigned char,8> magic{'P','L','S','T','A','T','E',0};
 void check(bool value,const char* message) {if(!value) throw std::invalid_argument(message);}
@@ -81,7 +81,9 @@ public:
     static void fields(Archive& a,PlantState& v) {a(v.ageDays,v.size,v.foliage,v.stage,v.generation);}
     static void fields(Archive& a,FlowerCycle& v) {a(v.enabled,v.yearDays,v.winterDay,v.budDay,v.openDay,v.closeDay,v.endDay);}
     static void fields(Archive& a,FlowerState& v) {a(v.buds,v.bloom,v.seeds,v.phase);}
-    static void fields(Archive& a,SurfaceObject& v) {a(v.id,v.kind,v.up,v.elevation,v.height,v.radius,v.angle,v.evergreen,v.species,v.suitability,v.plant,v.flowerCycle,v.flowers,v.waterDepth);}
+    static void fields(Archive& a,SurfaceObject& v) {a(v.id,v.kind,v.up,v.elevation,v.height,v.radius,v.angle,v.evergreen,v.species,v.suitability,v.plant,v.flowerCycle,v.flowers,v.waterDepth);
+        if(a.version>=5) {a(v.competition,v.recruit);check(v.competition>=0 && v.competition<=1,"Invalid forest competition");}
+    }
     static void fields(Archive& a,CaveNode& v) {a(v.x,v.z,v.y,v.width,v.height);}
     static void fields(Archive& a,CaveSite& v) {a(v.id,v.anchor,v.forward,v.right,v.radius,v.base,v.coastal,v.nodes,v.links);for(auto link:v.links)check(link[0]<v.nodes.size() && link[1]<v.nodes.size(),"Invalid saved cave graph");}
     static void fields(Archive& a,Explorer& v) {
@@ -168,6 +170,10 @@ public:
         state->session=session;state->metadata=meta;a(state->explorer,state->simulation);check(a.cursor==a.input.size(),"Unexpected trailing save data");
         const auto p=state->explorer.up();check(std::abs(degrees(latitude(p))-meta.latitude)<1e-7 && std::abs(degrees(longitude(p))-meta.longitude)<1e-7,"Inconsistent saved observer");
         auto& explorer=state->explorer;
+        if(format<5) {
+            explorer.obstacles_.clear();explorer.obstacleAnchor_={};
+            for(auto& herd:state->simulation.fauna.herds_) {herd.obstacles.clear();herd.obstacleCenter={};}
+        }
         if(format<4) explorer.cave_=state->world.caveSite(p);
         else if(explorer.cave_ && !explorer.cave_->coastal) generateKarst(*explorer.cave_);
         if(format<4 && explorer.underground_ && explorer.cave_ && explorer.cave_->coastal) {

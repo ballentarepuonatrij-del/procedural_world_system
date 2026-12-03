@@ -45,12 +45,16 @@ void registerDistantTests() {
             weights[{site.tree.id,site.stride}]=site.weight;
             if(length(site.tree.up-offset)*w.config().radius<=420) close.emplace(site.tree.id,site.tree);
         }
+        require(std::ranges::any_of(cached,[&](const auto& site) {
+            return site.woodland && site.stride>1 && length(site.tree.up-offset)*w.config().radius<550;
+        }),"Dense forest hands its first distant crowns over to stands");
         require(cached.size()==fresh.size() && weights.size()==fresh.size(),"Cached and fresh queries contain identical representatives");
         for(const auto& site:fresh) near(site.weight,weights.at({site.tree.id,site.stride}),0,"Blends follow the current observer");
         std::size_t matches=0;
         for(const auto& tree:surfaceSites(w,offset,420,false)) if(tree.kind==DetailKind::Tree) {
             const auto& proxy=close.at(tree.id);near(length(proxy.up-tree.up),0,0,"Same root");
-            require(proxy.species==tree.species && proxy.height==tree.height,"Same species and height");++matches;
+            require(proxy.species==tree.species && proxy.height==tree.height && proxy.competition==tree.competition &&
+                    proxy.recruit==tree.recruit,"Same species, canopy competition and growth history");++matches;
         }
         require(matches==close.size() && matches>25,"Exact near-model handover");
         for(const auto& site:catalogue.visible(offset,true)) require(length(site.tree.up-offset)*w.config().radius>420,"Near renderer owns its roots");

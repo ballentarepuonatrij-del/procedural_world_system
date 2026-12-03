@@ -16,6 +16,7 @@ std::vector<LeafPixel> makeTreeAtlas() {
     for(unsigned k=0;k<8;++k) {
         SurfaceObject tree{};tree.id=hash64(k+1729);tree.kind=DetailKind::Tree;tree.species=types[k%4];
         tree.height=plantTraits(tree.species).height;tree.radius=tree.height*plantTraits(tree.species).widthRatio;
+        tree.competition=k>=4 ? .88f : 0.f;
         tree.evergreen=coniferSpecies(tree.species);tree.plant.size=tree.plant.foliage=1;tree.plant.stage=GrowthStage::Mature;
         std::vector<double> depth(tile*tile,-1e30);
         for(const auto& face:detailMesh(tree,{},{0,1,0},{1,0,0},false,true)) {
@@ -61,13 +62,16 @@ void seatDistantTrees(TerrainMesh& mesh,const World& world,std::span<const TreeP
         const auto p=tree.up*(radius+tree.elevation)-mesh.anchor*radius;
         const Vec3 base{dot(p,mesh.east),dot(p,mesh.anchor),dot(p,mesh.north)};
         const bool stand=site.stride>1 && site.woodland;
-        const unsigned tile=treeSilhouette(tree.species)+4*static_cast<unsigned>(randomUnit(tree.id+784)>.5)+(stand ? 8U : 0U);
+        const double distance=std::max(1.,length(tree.up-mesh.anchor)*radius);
+        const double coverage=stand ? 1. : smoothstep(.0012,.0038,2*tree.radius/distance);
+        if(coverage*site.weight*altitudeFade<.005) continue;
+        const unsigned tile=treeSilhouette(tree.species)+4*static_cast<unsigned>(tree.crownCompetition()>.35+.28*randomUnit(tree.id+784))+(stand ? 8U : 0U);
         const double width=stand ? std::max(tree.radius*3.2,site.stride*25.) : tree.radius*3.2;
         const int index=cell(base.z)*size+cell(base.x);
         next.push_back(first[index]);first[index]=static_cast<int>(mesh.treeCards.size());seated.push_back(false);
         mesh.treeCards.push_back({base,static_cast<float>(width),static_cast<float>(tree.height*1.20),
-            static_cast<float>(site.weight*altitudeFade*smoothstep(.03,.34,tree.plant.foliage)),
-            static_cast<float>(.89+.19*randomUnit(tree.id+340)),tile});
+            static_cast<float>(coverage*site.weight*altitudeFade*smoothstep(.03,.34,tree.plant.foliage)),
+            static_cast<float>(.89+.19*randomUnit(tree.id+340)),tile,(tree.id&1U)!=0});
     }
     for(std::size_t i=0;i<mesh.terrain.size();i+=3) {
         const auto a=mesh.terrain[i].position,b=mesh.terrain[i+1].position,c=mesh.terrain[i+2].position;

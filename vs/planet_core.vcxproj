@@ -28,6 +28,7 @@
     <Import Project="PlanetLab.Common.props" />
   </ImportGroup>
   <ItemGroup>
+    <ClCompile Include="..\src\forest_stand.cpp" />
     <ClCompile Include="..\src\karst.cpp" />
     <ClCompile Include="..\src\cave_mesh.cpp" />
     <ClCompile Include="..\src\caustics.cpp" />
@@ -111,6 +112,7 @@
     <ClInclude Include="..\include\planet\water_view.hpp" />
     <ClInclude Include="..\include\planet\weather.hpp" />
     <ClInclude Include="..\src\terrain_horizon.hpp" />
+    <ClInclude Include="..\src\forest_stand.hpp" />
     <ClInclude Include="..\src\tree_mesh.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

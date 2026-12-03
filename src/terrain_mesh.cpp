@@ -41,7 +41,10 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
     std::stable_sort(ordered.begin(),ordered.end(),[](const auto& a,const auto& b){return a.distance<b.distance;});
     for(auto& entry:ordered) {
         if(entry.distance>=foliageMotionRadius || result.foliage.size()>=maximumFoliagePlants) break;
-        if(flexiblePlant(entry.object)) {
+        const auto& tree=entry.object;
+        const double windRange=tree.kind==DetailKind::Tree && (tree.recruit || tree.competition>.12f) ?
+            clamp(32+1.15*tree.height,foliageContactRadius,96.) : foliageMotionRadius;
+        if(entry.distance<=windRange && flexiblePlant(entry.object)) {
             entry.slot=static_cast<int>(result.foliage.size());
             result.foliage.push_back(foliageRoot(entry.object,radius));
         }
@@ -53,10 +56,12 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
     for(const auto& entry:ordered) {
         const auto& site=*entry.site;const auto& object=entry.object;const double distance=entry.distance;
         const auto up=local(object.up);
-        const double treeDetail=clamp(object.height*3.4,30.,60.);
+        const double forest=object.recruit ? 1. : smoothstep(.05,.70,object.competition);
+        const double treeDetail=mix(clamp(object.height*3.4,30.,60.),clamp(object.height*1.6,9.,38.),forest);
         const bool simple=distance>(object.kind==DetailKind::Tree ? treeDetail :
             object.kind==DetailKind::Grass || object.kind==DetailKind::Shrub ? 24 : 60);
-        const bool shadow=distance<=std::max(160.,std::min(240.,object.height*4)) && object.castsSurfaceShadow();
+        const double shadowRange=mix(clamp(object.height*4,160.,240.),clamp(23+2*object.height,32.,130.),forest);
+        const bool shadow=distance<=shadowRange && object.castsSurfaceShadow();
         const int slot=entry.slot;const bool flexible=slot>=0;
         auto& vertices=flexible ? result.moving : result.vertices;
         FoliageRange range{vertices.size(),0,slot};
@@ -424,22 +429,25 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                 snow=pack.available && pack.weight==1 ? pack.depth : water.snow.depth(object.up,world.sample(object.up,seconds));
             }
             PlantSite site{object,base,snow};
+            const auto tree=object.kind==DetailKind::Tree ? grownObject(object,flora) : SurfaceObject{};
             if(object.kind==DetailKind::Tree && std::max(std::abs(base.x),std::abs(base.z))<190) {
                 mesh.canopySites=true;
-                const auto tree=grownObject(object,flora);
                 if(tree.height>2) mesh.canopy.addTree(base,tree.radius*1.3);
             }
             if(object.kind==DetailKind::Rock) {
                 const auto column=world.geology(object.up);site.rockColor=column.rockAt(column.surface).color;
             }
-            if(object.kind==DetailKind::Tree && distance>=treeModelRange(object.id)) proxies.push_back({object,1,1});
+            if(object.kind==DetailKind::Tree && distance>=treeModelRange(tree)) proxies.push_back({object,1,1});
             else mesh.plants.push_back(site);
         }
     }
     if(aboveGround<80 && minimumStep<=8) {
         std::vector<std::pair<Vec3,double>> obstacles;
-        for(const auto& site:mesh.plants) if(site.object.collisionRadius()>0 && length(site.object.up-mesh.anchor)*radius<grassRadius+5)
-            obstacles.emplace_back(site.base,site.object.collisionRadius()+.08);
+        for(const auto& site:mesh.plants) {
+            if(length(site.object.up-mesh.anchor)*radius>=grassRadius+5) continue;
+            const double trunk=grownObject(site.object,flora).collisionRadius();
+            if(trunk>0) obstacles.emplace_back(site.base,trunk+.08);
+        }
         mesh.grass=makeGrassRoots(world,observer,[&](Vec3 up) {
             const double scale=radius/dot(up,face),x=dot(up,right)*scale,y=dot(up,down)*scale;
             const int ix=clamp(static_cast<int>(std::upper_bound(xs.begin(),xs.end(),x)-xs.begin())-1,0,columns-2);

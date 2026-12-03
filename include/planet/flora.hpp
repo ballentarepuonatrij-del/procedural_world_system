@@ -25,7 +25,7 @@ struct PlantState {
     GrowthStage stage=GrowthStage::Seed;
     std::uint64_t generation=0;
 };
-PlantState plantState(Species species,std::uint64_t siteId,double days,double suitability,bool young=false);
+PlantState plantState(Species species,std::uint64_t siteId,double days,double suitability,bool young=false,bool recruit=false);
 enum class FlowerForm { None, Daisy, Ball, Cup, Star, Spike, Bell, Catkin };
 enum class FlowerPhase { Dormant, Budding, Flowering, Fruiting };
 struct FlowerTraits {

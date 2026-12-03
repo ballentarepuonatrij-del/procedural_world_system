@@ -34,7 +34,7 @@ struct PlantMesh {
     double heightSum=0,maximumHeight=0;
 };
 PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 east,Vec3 north,double radius,const Flora& flora);
-struct TreeCard {Vec3 base;float width,height,opacity,shade;unsigned tile;};
+struct TreeCard {Vec3 base;float width,height,opacity,shade;unsigned tile;bool mirrored=false;};
 struct TerrainBatch {std::size_t first,count;Vec3 center;double radius;};
 struct TerrainMesh {
     Vec3 anchor,east,north;

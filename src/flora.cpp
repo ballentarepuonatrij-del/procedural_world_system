@@ -124,12 +124,13 @@ double plantSuitability(Species species,const Sample& s,double slope,double rock
     const double moisture=clamp(s.precipitation/(rain*1.5),.25,1.0);
     return thermal*moisture*clamp(1-slope,.35,1.0);
 }
-PlantState plantState(Species species,std::uint64_t id,double days,double suitability,bool young) {
+PlantState plantState(Species species,std::uint64_t id,double days,double suitability,bool young,bool recruit) {
     const auto& t=plantTraits(species);
     if(!std::isfinite(days) || days<0 || days>365250 || !std::isfinite(suitability) || suitability<0 || suitability>1)
         throw std::invalid_argument("Invalid plant age or habitat suitability");
     if(species==Species::None || suitability==0) return {};
     const double initial=young ? std::min(10.0,t.maturityDays*.02)*(.1+.9*randomUnit(id+173)) :
+        recruit ? t.maturityDays*(.006+.086*std::pow(randomUnit(id+173),1.4)) :
         (randomUnit(id+171)<.18 ? -90*randomUnit(id+172) : t.maturityDays*1.8*randomUnit(id+173));
     const double absolute=days+initial;
     if(absolute<0) return {};

@@ -1,6 +1,5 @@
 #include "planet/renderer.hpp"
 #include "planet/karst.hpp"
-#include "planet/tree_impostors.hpp"
 #include <chrono>
 #include <array>
 #include <fstream>
@@ -65,11 +64,18 @@ GLuint makeFont(HDC dc,int size,int weight) {
     if (!ok) { if (base) glDeleteLists(base,96); throw std::runtime_error("Cannot create OpenGL font"); }
     return base;
 }
-GLuint makeTreeTexture() {
+GLuint makeTreeTexture(TreeSpriteRegions& regions) {
     GLuint texture=0;
     glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     auto texels=makeTreeAtlas();
+    for(int y=0;y<treeTileSize*treeAtlasTiles;++y) for(int x=0;x<treeTileSize*treeAtlasTiles;++x) {
+        if(!texels[static_cast<std::size_t>(y*treeTileSize*treeAtlasTiles+x)][3]) continue;
+        auto& b=regions[static_cast<std::size_t>((y/treeTileSize)*treeAtlasTiles+x/treeTileSize)];
+        const double u=static_cast<double>(x%treeTileSize)/treeTileSize,v=static_cast<double>(y%treeTileSize)/treeTileSize;
+        b.left=std::min(b.left,u);b.right=std::max(b.right,u+1./treeTileSize);
+        b.bottom=std::min(b.bottom,v);b.top=std::max(b.top,v+1./treeTileSize);
+    }
     for(int size=treeTileSize*treeAtlasTiles,level=0;size>=1;size/=2,++level) {
         glTexImage2D(GL_TEXTURE_2D,level,GL_RGBA,size,size,0,GL_RGBA,GL_UNSIGNED_BYTE,texels.data());
         if(size==1) break;
@@ -109,7 +115,7 @@ Renderer::Renderer(HDC dc,bool proceduralMaterials,bool grassShaders,bool foliag
     if (!terrainGrid_ || !globe_ || !caves_ || !weatherMap_ || !shadows_ || !waterMap_ || !grass_) throw std::runtime_error("Cannot allocate terrain display lists");
     glGetIntegerv(GL_STENCIL_BITS,&stencilBits_);
     glPixelStorei(GL_UNPACK_ALIGNMENT,1);
-    treeAtlas_=makeTreeTexture();
+    treeAtlas_=makeTreeTexture(treeRegions_);
     glGenTextures(1,&riverTexture_);glBindTexture(GL_TEXTURE_2D,riverTexture_);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -1445,6 +1451,7 @@ void Renderer::drawDistantTrees(const Explorer& explorer,const ViewState& view,V
         }
         std::sort(visibleTrees_.rbegin(),visibleTrees_.rend());
         treeVertices_.reserve(visibleTrees_.size()*4);
+        const double pixelAngle=2*std::tan(radians(36))/std::max(1,view.height);
         for(const auto& item:visibleTrees_) {
             const auto& t=treeCards_[item.second];
             const auto across=right*(.5*t.width),center=t.base+up*(.5*t.height);
@@ -1455,8 +1462,17 @@ void Renderer::drawDistantTrees(const Explorer& explorer,const ViewState& view,V
             const std::array color{channel(light.x*t.shade),channel(light.y*t.shade),channel(light.z*t.shade),channel(t.opacity)};
             const auto emit=[&](Vec3 p,double x,double y){treeVertices_.push_back({static_cast<float>(x),static_cast<float>(y),color,
                 static_cast<float>(p.x),static_cast<float>(p.y),static_cast<float>(p.z)});};
-            emit(center-across-vertical,u+pad,v+pad);emit(center+across-vertical,u+.25-pad,v+pad);
-            emit(center+across+vertical,u+.25-pad,v+.25-pad);emit(center-across+vertical,u+pad,v+.25-pad);
+            // Clip empty atlas margins before rasterization. Leave room for the mip filter.
+            const auto& b=treeRegions_[t.tile];
+            const double footprint=2*pixelAngle*std::max(0.,item.first);
+            const double marginX=footprint/t.width+1./treeTileSize,marginY=footprint/t.height+1./treeTileSize;
+            const double left=std::max(0.,b.left-marginX),rightEdge=std::min(1.,b.right+marginX);
+            const double bottom=std::max(0.,b.bottom-marginY),top=std::min(1.,b.top+marginY);
+            const auto corner=[&](double x,double y) {
+                const double positionX=t.mirrored ? 1-x : x;
+                emit(center+across*(2*positionX-1)+vertical*(2*y-1),u+pad+x*(.25-2*pad),v+pad+y*(.25-2*pad));
+            };
+            corner(left,bottom);corner(rightEdge,bottom);corner(rightEdge,top);corner(left,top);
         }
     }
     distantTreesDrawn_=treeVertices_.size()/4;

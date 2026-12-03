@@ -6,7 +6,7 @@
 #include "planet/distant_clouds.hpp"
 #include "planet/shadows.hpp"
 #include "planet/rivers.hpp"
-#include "planet/terrain_mesh.hpp"
+#include "planet/tree_impostors.hpp"
 #include "planet/phenomena.hpp"
 #include "planet/win32_tone.hpp"
 #include "planet/win32_materials.hpp"
@@ -190,6 +190,7 @@ private:
     std::vector<TreeVertex> treeVertices_;
     Vec3 treeEye_{},treeForward_{},treeUp_{},treeLight_{};
     int treeViewWidth_=0,treeViewHeight_=0;
+    TreeSpriteRegions treeRegions_;
     GLuint treeAtlas_=0;
     std::size_t distantTreesDrawn_=0;
     void drawDistantTrees(const Explorer& explorer,const ViewState& view,Vec3 eye,bool wireframe);

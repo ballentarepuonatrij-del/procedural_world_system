@@ -57,6 +57,7 @@ void walkTo(Explorer& explorer,const World& world,Vec3 target,const Hydrology* w
 #include "fauna_tests.hpp"
 #include "snow_tests.hpp"
 #include "biome_tests.hpp"
+#include "forest_tests.hpp"
 #include "phenomena_tests.hpp"
 #include "state_tests.hpp"
 #include "material_tests.hpp"
@@ -84,6 +85,7 @@ void registerTests() {
     registerFaunaTests();
     registerSnowTests();
     registerBiomeTests();
+    registerForestTests();
     registerPhenomenaTests();
     registerStateTests();
     test("detail","CPU terrain snapshots preserve coordinates and bound flight detail",[] {

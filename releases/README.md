@@ -1,4 +1,10 @@
-# Скачать PlanetLab 0.37.1
+# Скачать PlanetLab 0.38.0
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.38.0-win64.zip) · [Исходники и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.38.0-source.zip) · [Карта и кадры пещеры](images/karst-0.38.0.jpg) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+**Shift + J** перенесёт к одному из трёх входов. В склоне и воронке можно пройти пешком. У колодца нажмите **K** для крепления верёвки, **Ctrl** для спуска и **Пробел** для подъёма. Сохранение на верёвке восстанавливает исследователя на той же высоте. Для сборки распакуйте архив исходников целиком, импортируйте `.vsconfig` и откройте `PlanetLab.sln` в Visual Studio 2026.
+
+## Плавность у воды 0.37.1
 
 [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.37.1-win64.zip) · [Исходники и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.37.1-source.zip) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
 

@@ -1,4 +1,10 @@
-# Скачать PlanetLab 0.39.0
+# Скачать PlanetLab 0.40.0
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.40.0-win64.zip) · [Исходники и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.40.0-source.zip) · [Кадры рек и острова](images/rivers-0.40.0.jpg) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+**F7** начинает с полноводной реки и затем переносит к речному острову. Главные реки видны на глобусе по **Tab**. Для сборки распакуйте исходники целиком, установите компоненты из `.vsconfig` и откройте `PlanetLab.sln` в Visual Studio 2026.
+
+## Густые леса 0.39.0
 
 [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.39.0-win64.zip) · [Исходники и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.39.0-source.zip) · [Кадры леса до и после](images/forest-0.39.0.jpg) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
 

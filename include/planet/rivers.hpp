@@ -8,7 +8,8 @@ struct RiverSection { double width{},depth{},speed{}; };
 RiverSection riverSection(double discharge,double slope,double roughness=.035);
 enum class RiverKind { Stream, River, Major, Small, Great, Island };
 double riverWidth(double discharge);
-inline constexpr double globeRiverDischarge=1800;
+// Include the roughly 100 m channels visited as major rivers.
+inline constexpr double globeRiverDischarge=800;
 std::optional<RiverKind> riverKind(std::string_view name);
 struct DrainageNode {
     Vec3 up{};

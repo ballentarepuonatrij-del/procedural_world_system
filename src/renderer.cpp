@@ -378,7 +378,7 @@ void Renderer::buildGlobe(const World& world,double seconds) {
         const auto lines=atlas->mapLines(true);mappedMajorRivers_=lines.size();
         glNewList(majorRiverMap_,GL_COMPILE);glPushAttrib(GL_LINE_BIT|GL_CURRENT_BIT);
         for(const auto& line:lines) {
-            glLineWidth(line.discharge>=5000 ? 2.4f : 1.6f);
+            glLineWidth(line.discharge>=5000 ? 2.4f : line.discharge>=1800 ? 1.6f : 1.f);
             glColor3f(.09f,.53f,.73f);glBegin(GL_LINE_STRIP);
             for(const auto p:line.points) {const auto v=p*1.0015;glNormal3d(p.x,p.y,p.z);glVertex3d(v.x,v.y,v.z);}
             glEnd();

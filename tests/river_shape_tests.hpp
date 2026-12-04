@@ -99,6 +99,21 @@ void registerRiverShapeTests() {
         }
         require(lines.size()==n && bent>20 && curved>10,"Wide rivers bend between drainage stations across the globe");
     });
+    test("river_shape","Both large river visits appear on the ordinary globe",[] {
+        World w;const auto atlas=w.waterNetwork();const auto lines=atlas->mapLines(true);
+        for(auto kind:{RiverKind::Major,RiverKind::Great}) {
+            const auto site=atlas->find(kind,w.findLand());
+            require(site.discharge>=globeRiverDischarge,"The map includes the selected size class");
+            double nearest=w.config().radius;
+            for(const auto& line:lines) for(std::size_t i=1;i<line.points.size();++i) {
+                const auto a=line.points[i-1],edge=line.points[i]-a;
+                const double span=dot(edge,edge);if(span<1e-20) continue;
+                const double t=clamp(dot(site.center-a,edge)/span,0.,1.);
+                nearest=std::min(nearest,length(site.center-normalized(a+edge*t))*w.config().radius);
+            }
+            require(nearest<2.5*site.width,"The globe stroke passes through the visited river valley");
+        }
+    });
     test("river_shape","Distant terrain leaves a narrow meander visible from the air",[] {
         World w;const auto atlas=w.waterNetwork();const auto site=atlas->find(RiverKind::River,w.findLand());
         Hydrology water(w,site.center);

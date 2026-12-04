@@ -87,7 +87,7 @@ Tectonics World::tectonics(Vec3 up) const {
 GeologyColumn World::geology(Vec3 up) const {
     return geology(up,elevation(up));
 }
-GeologyColumn World::geology(Vec3 up,double groundElevation) const {
+GeologyColumn World::geology(Vec3 up,double groundElevation,bool localKarst) const {
     up=normalized(up);
     std::array<double,plateCount> weights;
     const auto blend=plateBlend(up,weights);
@@ -106,7 +106,7 @@ GeologyColumn World::geology(Vec3 up,double groundElevation) const {
     c.bedSpacing=28+12*geologyNoise.value(up*32+Vec3{2,9,13});
     c.carbonate=.12+.38*smoothstep(-.4,.5,province);
     const auto address=caveAddress(up,config_.radius,config_.seed);
-    if(address.eligible && length(up-address.anchor)*config_.radius<650) {
+    if(localKarst && address.eligible && length(up-address.anchor)*config_.radius<650) {
         if(const auto cave=caveSite(up,650,false);cave && !cave->coastal) {
             const auto local=cave->local(up);
             const double lens=1-smoothstep(.72,1.22,std::hypot(local.x/230,(local.z-95)/380));

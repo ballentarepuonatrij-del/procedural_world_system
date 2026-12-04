@@ -100,6 +100,7 @@ public:
     double eyeGain() const {return exposure_;}
     double meteredLux() const {return meterLux_;}
     const Lighting& illumination() const { return lighting_; }
+    std::size_t mappedMajorRivers() const {return mappedMajorRivers_;}
     std::size_t riverTriangles() const { return riverTriangles_; }
     std::uint64_t waterSurfaceRebuilds() const {return waterSurface_.rebuilds();}
     std::size_t waterShadedVertices() const {return waterShadedVertices_;}
@@ -272,8 +273,11 @@ private:
     GLsizei sunChunksCount_=0;
     std::uint64_t shadowRevision_=0,shadowJobs_=0,shadowUploads_=0;
     std::vector<std::pair<std::size_t,std::size_t>> riverSegments_;
+    std::vector<RiverStrip> riverStrips_;
     std::size_t riverTriangles_=0;
-    GLuint waterMap_=0,riverTexture_=0;
+    GLuint waterMap_=0,riverTexture_=0,majorRiverMap_=0;
+    std::shared_ptr<const RiverNetwork> majorRiverAtlas_;
+    std::size_t mappedMajorRivers_=0;
     bool waterMapDirty_=true;
     WeatherLayer waterMapLayer_=WeatherLayer::Off;
 };

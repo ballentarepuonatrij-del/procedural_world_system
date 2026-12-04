@@ -59,6 +59,8 @@
     <ClCompile Include="..\src\phenomena.cpp" />
     <ClCompile Include="..\src\preferences.cpp" />
     <ClCompile Include="..\src\rivers.cpp" />
+    <ClCompile Include="..\src\river_shape.cpp" />
+    <ClCompile Include="..\src\river_terrain.cpp" />
     <ClCompile Include="..\src\shadows.cpp" />
     <ClCompile Include="..\src\snow.cpp" />
     <ClCompile Include="..\src\sound.cpp" />

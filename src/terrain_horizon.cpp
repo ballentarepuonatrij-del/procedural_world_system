@@ -68,7 +68,7 @@ void extendTerrainHorizon(const World& world,const Hydrology& water,TerrainMesh&
         const auto global=up*(radius+sample.elevation+snow),p=global-mesh.anchor*radius;
         const Vec3 local{dot(p,mesh.east),dot(p,mesh.anchor),dot(p,mesh.north)};
         const auto index=nodes.size(),wet=mesh.waterVertices.size();
-        nodes.push_back({{local,{},{},(global.x+global.z)*.25,(global.y+global.z*.37)*.25},sample,snow,wet});
+        nodes.push_back({{local,{},{},(global.x+global.z)*.25,(global.y+global.z*.37)*.25,{},1,static_cast<float>(snow)},sample,snow,wet});
         const bool channel=sample.freshwater && world.modules().enabled(Module::Rivers) && world.waterNetwork()->sample(up).wet;
         mesh.waterVertices.push_back({up,local,sample.elevation,oceans || inland,channel,spacing,sample.inland,sample.landform==Landform::Wetland,sample.waterLevel});
         return index;
@@ -76,8 +76,6 @@ void extendTerrainHorizon(const World& world,const Hydrology& water,TerrainMesh&
     const auto triangle=[&](std::size_t a,std::size_t b,std::size_t c) {
         const auto pa=nodes[a].ground.position,pb=nodes[b].ground.position,pc=nodes[c].ground.position;
         const auto n=cross(pb-pa,pc-pa);
-        const auto shadowRange=[](Vec3 p){return p.x*p.x+p.z*p.z<1200.*1200.;};
-        if(shadowRange(pa) && shadowRange(pb) && shadowRange(pc)) mesh.casters.push_back({pa,pb,pc});
         faces.push_back({a,b,c});
         for(auto i:{a,b,c}) if(i>=boundaryCount) nodes[i].ground.normal+=n;
         if(oceans || inland) mesh.waterTriangles.push_back({nodes[a].water,nodes[b].water,nodes[c].water});

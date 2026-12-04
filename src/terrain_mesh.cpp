@@ -202,7 +202,8 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
     }
     mesh.rivers.clear();
     if(world.modules().enabled(Module::Rivers)) {
-        const auto network=world.waterNetwork();mesh.rivers=network->nearby(mesh.anchor,2200);
+        const auto network=world.waterNetwork();mesh.rivers=network->nearby(mesh.anchor,12500);
+        mesh.riverStrips=network->waterStrips(mesh.anchor,mesh.rivers);
         const auto river=network->sample(mesh.anchor);
         if(mesh.spacing<=8 && river.channel && river.distance<river.width*.5+40 && altitude-world.surface(mesh.anchor)<250) {
             const double extent=clamp(river.width*3,40.,192.),spacing=river.width<4 ? .5 : river.width<16 ? 2. : 8.;
@@ -307,16 +308,13 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
         return output;
     };
     const auto terrainVertex=[&](const Vertex& v) {
-        mesh.terrain.push_back({v.position,v.normal,v.color,v.u,v.v,v.material});
+        mesh.terrain.push_back({v.position,v.normal,v.color,v.u,v.v,v.material,1,static_cast<float>(v.snow)});
     };
 
     for(int y=0;y<rows-1;++y) for(int x=0;x<columns-1;++x) {
         for(const auto& tri:{std::array<Vertex,3>{at(x,y),at(x,y+1),at(x+1,y+1)},std::array<Vertex,3>{at(x,y),at(x+1,y+1),at(x+1,y)}}) {
             const auto polygon=cave ? clip({tri.begin(),tri.end()},1) : std::vector<Vertex>{tri.begin(),tri.end()};
             for(std::size_t i=1;i+1<polygon.size();++i) {
-                const auto a=polygon[0].position,b=polygon[i].position,c=polygon[i+1].position;
-                if(std::max({std::hypot(a.x,a.z),std::hypot(b.x,b.z),std::hypot(c.x,c.z)})<1200) mesh.casters.push_back({a,b,c});
-                mesh.footing.add(a,b,c,{polygon[0].snow,polygon[i].snow,polygon[i+1].snow});
                 terrainVertex(polygon[0]); terrainVertex(polygon[i]); terrainVertex(polygon[i+1]);
             }
         }
@@ -477,13 +475,22 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
     HorizonEdges boundary;
     const auto add=[&](unsigned side,int x,int y,double coordinate) {
         const auto& v=at(x,y);boundary[side].push_back({coordinate,static_cast<std::size_t>(y*columns+x),
-            {v.position,v.normal,v.color,v.u,v.v,v.material}});
+            {v.position,v.normal,v.color,v.u,v.v,v.material,1,static_cast<float>(v.snow)}});
     };
     for(int x=0;x<columns;++x) add(0,x,0,xs[static_cast<std::size_t>(x)]);
     for(int y=0;y<rows;++y) add(1,columns-1,y,ys[static_cast<std::size_t>(y)]);
     for(int x=columns-1;x>=0;--x) add(2,x,rows-1,xs[static_cast<std::size_t>(x)]);
     for(int y=rows-1;y>=0;--y) add(3,0,y,ys[static_cast<std::size_t>(y)]);
     extendTerrainHorizon(world,water,mesh,seconds,face,right,down,chartX,chartY,half,maturity,boundary);
+    refineRiverTerrain(world,water,mesh,seconds,maturity);
+    const auto nearShadow=[](Vec3 p){return p.x*p.x+p.z*p.z<1200.*1200.;};
+    for(std::size_t i=0;i<mesh.terrain.size();i+=3) {
+        const auto& a=mesh.terrain[i];const auto& b=mesh.terrain[i+1];const auto& c=mesh.terrain[i+2];
+        if(nearShadow(a.position) && nearShadow(b.position) && nearShadow(c.position)) {
+            mesh.casters.push_back({a.position,b.position,c.position});
+            mesh.footing.add(a.position,b.position,c.position,{a.snowDepth,b.snowDepth,c.snowDepth});
+        }
+    }
     if(aboveGround<10000 && world.modules().enabled(Module::SurfaceDetail) && world.modules().enabled(Module::Biomes)) {
         if(!catalogue || !catalogue->covers(world,observer)) catalogue=std::make_shared<DistantTreeCatalogue>(world,observer);
         mesh.treeCatalogue=std::move(catalogue);

@@ -360,7 +360,7 @@ LiquidSample liquidAt(const World& world,const Hydrology* water,const WaterMotio
         liquid.present=true;liquid.level=terrain.waterLevel;
     } else if(river.wet && river.level>world.config().seaLevel+.02) {
         liquid.present=true;liquid.river=true;liquid.level=river.level;
-        if(world.modules().enabled(Module::WaterMotion)) liquid.current=river.downstream*river.speed;
+        if(world.modules().enabled(Module::WaterMotion)) liquid.current=river.current;
     } else if(world.modules().enabled(Module::Ocean) && liquid.bed<world.config().seaLevel) {
         liquid.ocean=true; liquid.present=true; liquid.level=world.config().seaLevel;
         if(motion) liquid.current=motion->current(p);

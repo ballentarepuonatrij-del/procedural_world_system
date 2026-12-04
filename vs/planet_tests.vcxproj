@@ -43,6 +43,7 @@
     <ClInclude Include="..\tests\fauna_tests.hpp" />
     <ClInclude Include="..\tests\foliage_tests.hpp" />
     <ClInclude Include="..\tests\forest_tests.hpp" />
+    <ClInclude Include="..\tests\river_shape_tests.hpp" />
     <ClInclude Include="..\tests\karst_tests.hpp" />
     <ClInclude Include="..\tests\geology_tests.hpp" />
     <ClInclude Include="..\tests\grass_tests.hpp" />

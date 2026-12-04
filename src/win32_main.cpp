@@ -111,7 +111,7 @@ Options parseOptions() {
             else if(arg==L"--no-shadows") options.shadows=false;
             else if(arg==L"--no-rivers") options.rivers=false;
             else if(arg==L"--no-inland-waters") options.inlandWaters=false;
-            else if(arg==L"--river") {const auto value=next();options.riverSite=riverKind(std::string(value.begin(),value.end()));if(!options.riverSite) throw std::invalid_argument("River must be stream, river or major");}
+            else if(arg==L"--river") {const auto value=next();options.riverSite=riverKind(std::string(value.begin(),value.end()));if(!options.riverSite) throw std::invalid_argument("River must be stream, small, river, major, great or island");}
             else if(arg==L"--look-at-sun") options.lookAtSun=true;
             else if(arg==L"--look-at-moon") options.lookAtMoon=true;
             else if(arg==L"--sky-scene") {
@@ -543,6 +543,8 @@ public:
             const auto river=world_.modules().enabled(Module::Rivers) ? world_.waterNetwork()->sample(explorer_.up()) : RiverSample{};
             out << "river_wet=" << river.wet << "\nriver_width_m=" << river.width << "\nriver_depth_m=" << river.depth
                 << "\nriver_level_m=" << river.level << "\nriver_discharge_m3_s=" << river.discharge << "\nriver_speed_m_s=" << river.speed
+                << "\nriver_island=" << river.island << "\nriver_bank_grade=" << river.bankGrade
+                << "\nglobe_major_river_lines=" << (view_.globe && world_.modules().enabled(Module::Rivers) && view_.weatherLayer!=WeatherLayer::Geology ? renderer_->mappedMajorRivers() : 0)
                 << "\nriver_triangles=" << renderer_->riverTriangles() << "\nriver_shaded_vertices=" << renderer_->riverShadedVertices()
                 << "\nwater_shaded_vertices=" << renderer_->waterShadedVertices() << "\nwater_surface_rebuilds=" << renderer_->waterSurfaceRebuilds() << '\n';
             out << "sky_enabled=" << view_.skyEnabled << "\nshadows_enabled=" << view_.shadowsEnabled
@@ -848,12 +850,15 @@ private:
         try {place=world_.waterNetwork()->find(kind,explorer_.up());}
         catch(const std::runtime_error&) {
             if(!window_) throw;
-            MessageBoxW(window_,L"На этой планете не найден открытый речной берег.",L"PlanetLab — Реки",MB_OK|MB_ICONINFORMATION);return;
+            MessageBoxW(window_,L"Для этого типа реки подходящий берег не найден. Клавиша F7 выбирает следующий тип.",L"PlanetLab — Реки",MB_OK|MB_ICONINFORMATION);return;
         }
         const auto p=inWater ? place.center : place.bank;
         explorer_.teleport(world_,p);simulation_.advance(world_,p,0);explorer_.teleport(world_,p,&simulation_.water);
-        const auto look=normalized(place.center-place.bank+place.downstream*(place.width/world_.config().radius));
-        explorer_.look(std::atan2(dot(look,east(p)),dot(look,north(p))),radians(-8));
+        const auto look=kind==RiverKind::Island ? normalized(place.island-p) :
+            normalized(place.center-place.bank+place.downstream*(place.width/world_.config().radius));
+        const double pitch=kind==RiverKind::Island ? std::atan2(world_.elevation(place.island)-explorer_.altitude(),
+            length(place.island-p)*world_.config().radius) : radians(-8);
+        explorer_.look(std::atan2(dot(look,east(p)),dot(look,north(p))),pitch);
         view_.globe=false;view_.floraInfo=false;noon();if(renderer_) renderer_->invalidate();
     }
     double maximumTimeScale() const {
@@ -994,7 +999,7 @@ private:
             constexpr std::array tour{Phenomenon::Rainbow,Phenomenon::Halo,Phenomenon::Pillar,Phenomenon::Aurora,Phenomenon::DistantLightning,Phenomenon::Fog,Phenomenon::Dust,Phenomenon::Natural};
             visitPhenomenon(tour[phenomenonIndex_++%tour.size()]);
         });
-        else if(key==VK_F7) {constexpr std::array<RiverKind,3> tour{RiverKind::Major,RiverKind::River,RiverKind::Stream};visitRiver(tour[riverIndex_++%tour.size()]);}
+        else if(key==VK_F7) {constexpr std::array tour{RiverKind::Great,RiverKind::Island,RiverKind::Major,RiverKind::River,RiverKind::Small,RiverKind::Stream};visitRiver(tour[riverIndex_++%tour.size()]);}
         else if(key==VK_F8) visitMeadow();
         else if(key==VK_F11) modalAction([&] {visitDeer();});
         else if(key==VK_F12) modalAction([&] {

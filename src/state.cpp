@@ -12,7 +12,7 @@
 namespace planet {
 namespace {
 // Increment the format version in both readers and writer when changing field order, types or module count.
-constexpr std::uint32_t currentVersion=5;
+constexpr std::uint32_t currentVersion=6;
 constexpr std::size_t maximumFile=64*1024*1024,maximumAllocation=128*1024*1024,headerSize=28;
 constexpr std::array<unsigned char,8> magic{'P','L','S','T','A','T','E',0};
 void check(bool value,const char* message) {if(!value) throw std::invalid_argument(message);}
@@ -170,7 +170,7 @@ public:
         state->session=session;state->metadata=meta;a(state->explorer,state->simulation);check(a.cursor==a.input.size(),"Unexpected trailing save data");
         const auto p=state->explorer.up();check(std::abs(degrees(latitude(p))-meta.latitude)<1e-7 && std::abs(degrees(longitude(p))-meta.longitude)<1e-7,"Inconsistent saved observer");
         auto& explorer=state->explorer;
-        if(format<5) {
+        if(format<6) {
             explorer.obstacles_.clear();explorer.obstacleAnchor_={};
             for(auto& herd:state->simulation.fauna.herds_) {herd.obstacles.clear();herd.obstacleCenter={};}
         }

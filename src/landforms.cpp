@@ -197,7 +197,13 @@ Relief World::relief(Vec3 p) const {
         result=landscape()->apply(p,result,modules_.enabled(Module::InlandWaters),modules_.enabled(Module::Landforms));
     if(modules_.enabled(Module::Rivers)) {
         const auto river=waterNetwork()->sample(p,result.elevation);
-        if(river.channel) result.elevation=river.bed;
+        if(river.channel) {
+            result.elevation=river.bed;
+            // Deposits fringe the waterline on low banks and around emerged bars.
+            const double shore=1-smoothstep(.15,2.4,std::abs(river.bed-river.level));
+            const double sediment=river.island ? .28+.68*shore : .82*shore*(1-smoothstep(.16,.68,river.bankGrade));
+            result.sand=std::max(result.sand,sediment*(1-smoothstep(.5,.8,river.distance/river.width)));
+        }
     }
     if(const auto site=caveSite(p,550,false)) {
         const double h=site->cover(p,result.elevation);

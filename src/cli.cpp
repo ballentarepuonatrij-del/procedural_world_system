@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
             }
             else if(arg=="--no-inland-waters") inlandEnabled=false;
             else if(arg=="--no-rivers") {riversEnabled=false;riverOutput=true;}
-            else if(arg=="--river") {riverSite=planet::riverKind(next());riverOutput=true;if(!riverSite) throw std::invalid_argument("River must be stream, river or major");}
+            else if(arg=="--river") {riverSite=planet::riverKind(next());riverOutput=true;if(!riverSite) throw std::invalid_argument("River must be stream, small, river, major, great or island");}
             else if (arg == "--day") day = number(next());
             else if (arg == "--map") mapPath = next();
             else if(arg=="--audio") audioPath=next();
@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
             else if (arg == "--help") {
                 std::cout << "planet_cli [--seed uint64] [--sample latitude longitude] [--day days_since_perihelion] [--map world.ppm] [--weather 0..3600_seconds] [--water 0..3600_seconds] [--rain-mm-h 0..200] [--landmark cave|canyon|mountains|valley|gorge|wetland|pond|lake|bay|cliff|spit|grotto] [--coast] [--wind-m-s 0..40] [--flora] [--grove] [--young-flora] [--grow-days 0..365250]\n";
                 std::cout << "Global weather: [--storm cyclone|hurricane|thunderstorm] [--global-hours 0..240] [--no-global-weather]\n";
-                std::cout << "Global water: [--rivers] [--river stream|river|major] [--no-rivers] [--no-inland-waters]\n";
+                std::cout << "Global water: [--rivers] [--river stream|small|river|major|great|island] [--no-rivers] [--no-inland-waters]\n";
                 std::cout << "Lighting: [--lighting] [--sky-scene day|dusk|moonlit|moonless]\n";
                 std::cout << "Geology: [--geology] [--rock-depth 0..80000_metres] [--geology --map plates.ppm]\n";
                 std::cout << "Flowering: [--meadow] [--flora-day days_since_perihelion]\n";
@@ -204,7 +204,8 @@ int main(int argc, char** argv) {
         }
         if(riverSite) {
             if(!riversEnabled) throw std::invalid_argument("--river requires enabled rivers");
-            const auto p=world.waterNetwork()->find(*riverSite,world.findLand()).center;
+            const auto place=world.waterNetwork()->find(*riverSite,world.findLand());
+            const auto p=*riverSite==planet::RiverKind::Island ? place.island : place.center;
             lat=planet::degrees(planet::latitude(p));lon=planet::degrees(planet::longitude(p));sample=true;
         }
         if(phenomenon && *phenomenon!=planet::Phenomenon::Natural) {
@@ -355,10 +356,11 @@ int main(int argc, char** argv) {
                 std::cout << ",\n  \"rivers\": {\"enabled\": " << (riversEnabled ? "true" : "false")
                     << ", \"wet\": " << (river.wet ? "true" : "false") << ", \"reaches\": " << atlas->reaches().size()
                     << ", \"runoff_m3_s\": " << atlas->runoff() << ", \"outlet_discharge_m3_s\": " << atlas->oceanDischarge()
+                    << ", \"island\": " << (river.island ? "true" : "false") << ", \"bank_grade\": " << river.bankGrade
                     << ", \"width_m\": " << river.width << ", \"depth_m\": " << river.depth << ", \"level_m\": " << river.level
                     << ", \"discharge_m3_s\": " << river.discharge << ", \"speed_m_s\": " << river.speed
-                    << ", \"flow_east_m_s\": " << planet::dot(river.downstream,planet::east(location))*river.speed
-                    << ", \"flow_north_m_s\": " << planet::dot(river.downstream,planet::north(location))*river.speed
+                    << ", \"flow_east_m_s\": " << planet::dot(river.current,planet::east(location))
+                    << ", \"flow_north_m_s\": " << planet::dot(river.current,planet::north(location))
                     << ", \"ocean_current_m_s\": " << planet::length(current) << ", \"circulation_residual\": " << atlas->circulationResidual() << '}';
             }
             if(!audioPath.empty()) std::cout << ",\n  \"audio\": {\"sample_rate_hz\": " << planet::SoundSynth::sampleRate

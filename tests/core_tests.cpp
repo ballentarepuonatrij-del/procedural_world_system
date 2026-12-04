@@ -70,7 +70,9 @@ void walkTo(Explorer& explorer,const World& world,Vec3 target,const Hydrology* w
 #include "distant_tests.hpp"
 #include "explorer_body_tests.hpp"
 #include "karst_tests.hpp"
+#include "river_shape_tests.hpp"
 void registerTests() {
+    registerRiverShapeTests();
     registerKarstTests();
     registerExplorerBodyTests();
     registerDistantTests();
@@ -275,7 +277,9 @@ void registerTests() {
             require(atlas->sample(site.center).wet && std::abs(site.width-16)<2,"Selected channel has the expected width");
         }
         World w;const auto p=direction(radians(29.8047126772148),radians(-29.708618827691));
-        require(w.annualRainfall(p)<280 && w.waterNetwork()->sample(p).wet,"A river fed upstream can still cross arid land");
+        const auto desert=w.waterNetwork()->sample(p);
+        require(desert.channel && desert.distance<100 && w.annualRainfall(desert.center)<280 && w.waterNetwork()->sample(desert.center).wet,
+                "The saved arid valley still contains a river fed by upstream runoff");
         Config cold=w.config();cold.solarConstant=650;World frozen(cold);
         require(!frozen.waterNetwork()->sample(p).channel,"A different reference climate has its own exposure atlas");
         require(std::ranges::all_of(frozen.waterNetwork()->reaches(),[](const auto& r){return r.surface.empty();}),"A fully glaciated planet has no exposed reaches");

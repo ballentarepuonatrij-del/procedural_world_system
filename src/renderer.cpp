@@ -200,7 +200,7 @@ Renderer::~Renderer() {
     glDeleteLists(caves_,1);glDeleteLists(grass_,1);
     glDeleteLists(weatherMap_,1);
     glDeleteLists(shadows_,1);
-    glDeleteLists(waterMap_,1);
+    glDeleteLists(waterMap_,1);if(majorRiverMap_) glDeleteLists(majorRiverMap_,1);
     glDeleteTextures(1,&riverTexture_);
     glDeleteLists(font_,96); glDeleteLists(headingFont_,96);
     glDeleteTextures(1,&detailTexture_);
@@ -247,7 +247,7 @@ void Renderer::adoptTerrain(TerrainMesh mesh) {
     waterRevision_=mesh.waterRevision;waterSteps_=mesh.waterSteps;snowRevision_=mesh.snowRevision;lastTerrainTime_=mesh.seconds;
     terrainCasters_=std::move(mesh.casters);waterVertices_=std::move(mesh.waterVertices);waterTriangles_=std::move(mesh.waterTriangles);
     waterSurface_.invalidate();
-    objectSites_=std::move(mesh.plants);riverSegments_=std::move(mesh.rivers);caveCount_=mesh.caves.size()/3;
+    objectSites_=std::move(mesh.plants);riverSegments_=std::move(mesh.rivers);riverStrips_=std::move(mesh.riverStrips);caveCount_=mesh.caves.size()/3;
     grassRoots_=std::move(mesh.grass);grassGroundDirty_=true;
     lastFloraDay_=-1e30;shadowDirty_=true;dirty_=false;
 }
@@ -372,6 +372,19 @@ void Renderer::adoptObjects(PlantMesh mesh,const Flora& flora,GLuint staticFirst
 }
 void Renderer::buildGlobe(const World& world,double seconds) {
     constexpr int latitudes=100,longitudes=200;
+    const auto atlas=world.modules().enabled(Module::Rivers) ? world.waterNetwork() : nullptr;
+    if(atlas && majorRiverAtlas_!=atlas) {
+        if(!majorRiverMap_) majorRiverMap_=glGenLists(1);
+        const auto lines=atlas->mapLines(true);mappedMajorRivers_=lines.size();
+        glNewList(majorRiverMap_,GL_COMPILE);glPushAttrib(GL_LINE_BIT|GL_CURRENT_BIT);
+        for(const auto& line:lines) {
+            glLineWidth(line.discharge>=5000 ? 2.4f : 1.6f);
+            glColor3f(.09f,.53f,.73f);glBegin(GL_LINE_STRIP);
+            for(const auto p:line.points) {const auto v=p*1.0015;glNormal3d(p.x,p.y,p.z);glVertex3d(v.x,v.y,v.z);}
+            glEnd();
+        }
+        glPopAttrib();glEndList();majorRiverAtlas_=atlas;
+    }
     glNewList(globe_,GL_COMPILE);
     const auto emit=[&](int x,int y) {
         const Vec3 p=direction(-pi/2+pi*y/latitudes,tau*x/longitudes);
@@ -390,6 +403,7 @@ void Renderer::buildGlobe(const World& world,double seconds) {
         for(int x=0;x<=longitudes;++x) { emit(x,y+1); emit(x,y); }
         glEnd();
     }
+    if(atlas) glCallList(majorRiverMap_);
     glEndList(); lastGlobeTime_=seconds; globeDirty_=false;
 }
 FieldGeology observeGeology(const World& world,const Explorer& explorer,const Hydrology& water,const ViewState& view) {
@@ -1275,23 +1289,27 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
     glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);glDepthFunc(GL_LEQUAL);
     glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);
     struct RiverVertex {Vec3 up,world,position;double u=0,v=0,depth=0;Color color{};float alpha=0;IceSample ice;};
-    struct RiverRow {std::array<RiverVertex,4> vertices;unsigned char outside=63;bool shaded=false;};
-    const auto row=[&](const RiverPoint& p) {
-        RiverRow result;constexpr std::array lateral{-.5,-.3,.3,.5};
-        const double speed=p.discharge/(.8*p.width*p.depth);
-        for(std::size_t j=0;j<lateral.size();++j) {
-            auto& v=result.vertices[j];v.up=normalized(p.up+p.left*(lateral[j]*p.width/radius));
-            v.depth=p.depth*(1-smoothstep(.3,.5,std::abs(lateral[j])));
-            v.ice=simulation.water.iceAt(v.up,v.depth,p.level,false,speed);
-            v.world=v.up*(radius+p.level+.008+v.ice.freeboard);v.position=local(v.world);
-            v.u=(p.along-(moving ? clock*speed*v.ice.waveFactor() : 0))/8;v.v=lateral[j]*p.width/8;
+    struct RiverRow {std::array<RiverVertex,8> vertices;unsigned columns{};unsigned char outside=63;bool shaded=false;};
+    const auto row=[&](const RiverWaterRow& p,unsigned columns) {
+        RiverRow result;result.columns=columns;
+        for(unsigned j=0;j<columns;++j) {
+            const auto& base=p.vertices[j];auto& v=result.vertices[j];
+            if(j && base.lateral==p.vertices[j-1].lateral) {v=result.vertices[j-1];continue;}
+            v.up=base.up;v.depth=base.depth;
+            v.ice=simulation.water.iceAt(v.up,v.depth,p.level,false,p.speed);
+            v.world=v.up*(radius+p.level+.008+v.ice.freeboard);
+            v.position=base.base+vector(v.up)*v.ice.freeboard;
+            v.u=(p.along-(moving ? clock*p.speed*v.ice.waveFactor() : 0))/8;v.v=base.lateral/8;
             result.outside&=frustum.outside(v.position);
         }
         return result;
     };
     const auto shade=[&](RiverRow& line) {
         if(line.shaded) return;
-        for(auto& v:line.vertices) {
+        for(unsigned j=0;j<line.columns;++j) {
+            auto& v=line.vertices[j];
+            if(j && v.v==line.vertices[j-1].v) {v=line.vertices[j-1];continue;}
+            ++riverShadedVertices_;
             const auto toward=normalized(eye-v.world);const double fresnel=.02+.98*std::pow(1-std::abs(dot(toward,v.up)),5);
             const auto sky=skyAt(v.up*(2*dot(v.up,toward))-toward);
             v.color={static_cast<float>(mix(.055*light,sky.r,fresnel)),static_cast<float>(mix(.28*light,sky.g,fresnel)),static_cast<float>(mix(.30*light,sky.b,fresnel))};
@@ -1305,7 +1323,7 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
             }
             v.color.r+=glint*keyLight_.color.r;v.color.g+=glint*keyLight_.color.g;v.color.b+=glint*keyLight_.color.b;
         }
-        line.shaded=true;riverShadedVertices_+=line.vertices.size();
+        line.shaded=true;
     };
     const bool iceShader=waterEffects_.begin(true);
     const auto emit=[iceShader](const RiverVertex& v) {
@@ -1315,21 +1333,21 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
         glVertex3d(v.position.x,v.position.y,v.position.z);
     };
     glBegin(GL_TRIANGLES);
-    for(const auto& [r,s]:riverSegments_) {
-        const auto a=atlas->point(r,s,0),b=atlas->point(r,s,1);const auto delta=b.up-a.up;
-        const double span=length(delta)*radius,t=clamp(dot(explorer.up()-a.up,delta)/dot(delta,delta),0.,1.);
-        if(length(atlas->point(r,s,t).up-explorer.up())*radius>2200) continue;
-        const double start=std::max(0.,t-2200/std::max(1.,span)),end=std::min(1.,t+2200/std::max(1.,span));
-        const double spacing=clamp(std::min(a.width,b.width)*.7,1.,24.);
-        const int steps=std::max(1,static_cast<int>(std::ceil((end-start)*span/spacing)));
-        auto previous=row(atlas->point(r,s,start));
-        for(int i=1;i<=steps;++i) {
-            const auto point=atlas->point(r,s,mix(start,end,static_cast<double>(i)/steps));auto next=row(point);
-            if(point.level>world.config().seaLevel+.02 && !(previous.outside & next.outside)) {
+    for(const auto& strip:riverStrips_) {
+        if(frustum.outside(strip.center,strip.radius)) continue;
+        auto previous=row(strip.rows.front(),strip.columns);
+        for(std::size_t i=1;i<strip.rows.size();++i) {
+            auto next=row(strip.rows[i],strip.columns);
+            if(!(previous.outside & next.outside)) {
                 shade(previous);shade(next);
-                for(std::size_t band=0;band<3;++band) {
-                    emit(previous.vertices[band]);emit(previous.vertices[band+1]);emit(next.vertices[band+1]);
-                    emit(previous.vertices[band]);emit(next.vertices[band+1]);emit(next.vertices[band]);riverTriangles_+=2;
+                for(unsigned band=0;band+1<strip.columns;++band) {
+                    if(strip.columns==8 && band==3) continue; // dry crest or zero-width centre seam
+                    if(previous.vertices[band].v<previous.vertices[band+1].v) {
+                        emit(previous.vertices[band]);emit(previous.vertices[band+1]);emit(next.vertices[band+1]);++riverTriangles_;
+                    }
+                    if(next.vertices[band].v<next.vertices[band+1].v) {
+                        emit(previous.vertices[band]);emit(next.vertices[band+1]);emit(next.vertices[band]);++riverTriangles_;
+                    }
                 }
             }
             previous=next;
@@ -1347,9 +1365,9 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
                 const auto p=atlas->point(r,s,t),behind=atlas->point(r,s,std::max(0.,t-std::min(2.,speed*1.5)/std::max(1.,span)));
                 if(length(p.up-explorer.up())*radius>220 || p.level<=world.config().seaLevel+.02) continue;
                 if(simulation.water.iceAt(p.up,p.depth,p.level,false,speed).cover>.1) continue;
-                const double lateral=(randomUnit(seed+1)-.5)*.65;
-                const auto head=local(normalized(p.up+p.left*(lateral*p.width/radius))*(radius+p.level+.025));
-                const auto tail=local(normalized(behind.up+behind.left*(lateral*behind.width/radius))*(radius+behind.level+.025));
+                const double stream=(randomUnit(seed+1)-.5)*.65;
+                const auto head=local(normalized(p.up+p.left*(riverProfile(p).streamline(stream)*p.width/radius))*(radius+p.level+.025));
+                const auto tail=local(normalized(behind.up+behind.left*(riverProfile(behind).streamline(stream)*behind.width/radius))*(radius+behind.level+.025));
                 glColor4f(.62f*static_cast<float>(light),.88f*static_cast<float>(light),.92f*static_cast<float>(light),.65f);glVertex3d(head.x,head.y,head.z);
                 glColor4f(.62f*static_cast<float>(light),.88f*static_cast<float>(light),.92f*static_cast<float>(light),.05f);glVertex3d(tail.x,tail.y,tail.z);
             }
@@ -1365,14 +1383,10 @@ void Renderer::drawGlobalWater(const World& world,const ViewState& view) {
         const auto vertex=[](Vec3 p) {p=normalized(p)*1.004;glVertex3d(p.x,p.y,p.z);};
         const auto atlas=world.waterNetwork();
         if(view.weatherLayer==WeatherLayer::Rivers && world.modules().enabled(Module::Rivers)) {
-            for(const auto& reach:atlas->reaches()) {
-                const float amount=static_cast<float>(clamp(std::log1p(reach.points.back().discharge)/10,0.,1.));
+            for(const auto& line:atlas->mapLines(false)) {
+                const float amount=static_cast<float>(clamp(std::log1p(line.discharge)/10,0.,1.));
                 glColor3f(.08f,.38f+.35f*amount,.66f+.32f*amount);
-                for(const auto& [first,last]:reach.surface) {
-                    glBegin(GL_LINE_STRIP);
-                    for(auto i=first;i<last;i+=3) vertex(reach.points[i].up);
-                    vertex(reach.points[last].up);glEnd();
-                }
+                glBegin(GL_LINE_STRIP);for(const auto p:line.points) vertex(p);glEnd();
             }
         } else if(view.weatherLayer==WeatherLayer::Currents && world.modules().enabled(Module::Ocean) && world.modules().enabled(Module::WaterMotion) && world.modules().enabled(Module::Wind)) {
             glBegin(GL_LINES);
@@ -1783,7 +1797,7 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(40,261,"RIVER / REFERENCE RUNOFF",mint);
         text(40,283,"WIDTH "+fixed(river.width,1)+" m  Q "+fixed(river.discharge,1)+" m3/s",white);
         text(40,305,"DEPTH "+fixed(river.depth,2)+" m  FLOW "+fixed(river.speed,2)+" m/s",white);
-        text(40,327,"F7 major / river / stream",white);
+        text(40,327,"F7 cycle river sizes / islands",white);
         text(40,351,"U current tracers / E plants",muted);
     } else if(liquid.ocean) {
         rect(22,238,292,120,panel,0.90f);

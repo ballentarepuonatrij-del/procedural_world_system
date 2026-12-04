@@ -5,9 +5,9 @@
 
 namespace planet {
 namespace {
-// Bit 4 tracks the Rivers switch in all format-2 saves. Bit 16 records that
-// cached ground and snow already use the exposed portions of those rivers.
-constexpr unsigned riverBit=4,updatedRiverGeometry=16;
+// Bit 4 identifies river-enabled cached terrain. Bit 32 marks the bank and island
+// geometry introduced with save format 6. Format 2–5 caches may carry bit 16.
+constexpr unsigned riverBit=4,updatedRiverGeometry=32;
 unsigned waterGeometry(const World& world) {
     const auto& m=world.modules();
     return (m.enabled(Module::Landforms) ? 1U : 0U)|(m.enabled(Module::Caves) ? 2U : 0U)|
@@ -189,7 +189,7 @@ void Hydrology::restoreTerrainGeometry(const World& world,bool legacyKarst) {
     if(!legacyRivers && !legacyKarst) return;
     snow.restoreTerrainGeometry(world,legacyRivers,legacyKarst);
     const bool updateRivers=legacyRivers && (geometryMask_&riverBit);
-    geometryMask_|=updatedRiverGeometry;
+    geometryMask_=(geometryMask_&15U)|updatedRiverGeometry;
     if(!updateRivers && !(legacyKarst && (geometryMask_&1))) return;
     // A suspended grid may have been saved with its modules switched off.
     // Recover the geometry it will resume with, including any cached cells.

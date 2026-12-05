@@ -1,4 +1,10 @@
-# Скачать PlanetLab 0.40.1
+# Скачать PlanetLab 0.41.0
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.41.0-win64.zip) · [Исходники и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.41.0-source.zip) · [Кадры валунов, мха и россыпей](images/rocks-0.41.0.jpg) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+**Ctrl + J** переносит к каменному нагромождению, затем к замшелому валуну и к сухому одиночному камню. Для сборки распакуйте исходники целиком, установите компоненты из `.vsconfig` и откройте `PlanetLab.sln` в Visual Studio 2026.
+
+## Речные долины и глобус 0.40.1
 
 [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.40.1-win64.zip) · [Исходники и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.40.1-source.zip) · [Кадры рек и острова](images/rivers-0.40.1.jpg) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
 

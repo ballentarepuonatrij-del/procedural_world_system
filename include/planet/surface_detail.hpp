@@ -18,6 +18,9 @@ struct SurfaceObject {
     double waterDepth=0; // reference depth at the fixed root; floating leaves use this offset
     float competition=0; // establishment shade from neighbouring canopy stems, 0..1
     bool recruit=false; // starts in the young cohort and ages on the shared flora clock
+    Rock lithology=Rock::Granite;
+    float moss=0; // potential coverage on a sheltered upper face
+    std::uint64_t stoneGroup=0; // the anchor stone's ID, zero for a solitary stone
     double crownCompetition() const;
     double collisionRadius() const;
     double collisionHeight() const;

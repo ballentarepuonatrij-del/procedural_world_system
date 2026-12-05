@@ -148,14 +148,14 @@ private:
     void uploadTerrain(TerrainMesh mesh);
     void adoptTerrain(TerrainMesh mesh);
     struct SceneMesh {TerrainMesh terrain;PlantMesh plants;GrassMesh grass;Flora flora;Vec3 sun;std::vector<Triangle> shadows;bool hasShadows=false;};
-    struct MeshUpload {SceneMesh scene;GLuint lists=0;std::array<std::size_t,7> chunks{};std::size_t next=0;std::uint64_t epoch=0;};
+    struct MeshUpload {SceneMesh scene;GLuint lists=0;std::array<std::size_t,8> chunks{};std::size_t next=0;std::uint64_t epoch=0;};
     void beginUpload(SceneMesh scene);
     void advanceUpload(const Flora& flora);
     void discardUpload();
     void buildGlobe(const World& world,double seconds);
     void drawGeologyGlobe(const World& world);
     void buildObjects(const World& world,const Flora& flora);
-    void adoptObjects(PlantMesh mesh,const Flora& flora,GLuint staticFirst,GLuint movingFirst);
+    void adoptObjects(PlantMesh mesh,const Flora& flora,GLuint staticFirst,GLuint movingFirst,GLuint stoneFirst);
     void drawSky(const World& world,const Explorer& explorer,const ViewState& view);
     void drawAtmosphericSky(const World& world,const Explorer& explorer,const ViewState& view);
     void drawDust(const World& world,const Explorer& explorer);

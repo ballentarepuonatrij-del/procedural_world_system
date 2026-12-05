@@ -56,10 +56,16 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
     for(const auto& entry:ordered) {
         const auto& site=*entry.site;const auto& object=entry.object;const double distance=entry.distance;
         const auto up=local(object.up);
+        if(object.kind==DetailKind::Rock) {
+            const bool casts=distance<clamp(22+72*object.radius,32.,145.);
+            appendStoneMesh(object,site.base,up,local(east(object.up)),stoneLod(object.radius,distance),site.snowDepth,
+                            result.stones,casts ? &result.casters : nullptr,site.supportNormal);
+            ++result.objects;
+            continue;
+        }
         const double forest=object.recruit ? 1. : smoothstep(.05,.70,object.competition);
         const double treeDetail=mix(clamp(object.height*3.4,30.,60.),clamp(object.height*1.6,9.,38.),forest);
-        const bool simple=distance>(object.kind==DetailKind::Tree ? treeDetail :
-            object.kind==DetailKind::Grass || object.kind==DetailKind::Shrub ? 24 : 60);
+        const bool simple=distance>(object.kind==DetailKind::Tree ? treeDetail : 24);
         const double shadowRange=mix(clamp(object.height*4,160.,240.),clamp(23+2*object.height,32.,130.),forest);
         const bool shadow=distance<=shadowRange && object.castsSurfaceShadow();
         const int slot=entry.slot;const bool flexible=slot>=0;
@@ -67,7 +73,7 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
         FoliageRange range{vertices.size(),0,slot};
         double lowestShoot=object.height,highestShoot=0,shootRadius2=0;
         const bool leaves=flexible && distance<36 && result.leafVertices+4096<=maximumLeafVertices;
-        for(const auto& face:detailMesh(object,site.base,up,local(east(object.up)),simple,leaves,shadow ? &result.casters : nullptr,site.rockColor)) {
+        for(const auto& face:detailMesh(object,site.base,up,local(east(object.up)),simple,leaves,shadow ? &result.casters : nullptr)) {
             if(face.microFoliage && result.leafVertices+3>maximumLeafVertices) continue;
             const auto& t=face.triangle;const auto n=normalized(cross(t.b-t.a,t.c-t.a));
             const double cover=smoothstep(0.,.08,site.snowDepth)*smoothstep(.15,.6,dot(n,up));
@@ -107,6 +113,7 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
         if(object.flowers.seeds>.02) ++result.seedHeads;
         if(distance<nearest) {nearest=distance;result.focus=object;}
     }
+    result.stoneBatches=foliageBatches(std::span<const StoneVertex>(result.stones));
     result.staticBatches=foliageBatches(result.vertices);result.movingBatches=foliageBatches(result.moving);
     result.species=static_cast<std::size_t>(std::count(species.begin(),species.end(),true));return result;
 }
@@ -433,7 +440,14 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                 if(tree.height>2) mesh.canopy.addTree(base,tree.radius*1.3);
             }
             if(object.kind==DetailKind::Rock) {
-                const auto column=world.geology(object.up);site.rockColor=column.rockAt(column.surface).color;
+                const double pack=tx>=ty ? (1-tx)*at(ix,iy).snow+(tx-ty)*at(ix+1,iy).snow+ty*at(ix+1,iy+1).snow
+                                         : (1-ty)*at(ix,iy).snow+(ty-tx)*at(ix,iy+1).snow+tx*at(ix+1,iy+1).snow;
+                const Vec3 localUp{dot(object.up,mesh.east),dot(object.up,mesh.anchor),dot(object.up,mesh.north)};
+                site.base=base-localUp*pack;
+                const auto& side=tx>=ty ? at(ix+1,iy) : at(ix,iy+1);
+                const auto aGround=a-localUp*at(ix,iy).snow,dGround=d-localUp*at(ix+1,iy+1).snow;
+                site.supportNormal=normalized(cross(side.position-localUp*side.snow-aGround,dGround-aGround));
+                if(dot(site.supportNormal,localUp)<0) site.supportNormal=-site.supportNormal;
             }
             if(object.kind==DetailKind::Tree && distance>=treeModelRange(tree)) proxies.push_back({object,1,1});
             else mesh.plants.push_back(site);

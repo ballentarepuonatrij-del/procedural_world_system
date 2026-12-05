@@ -11,7 +11,9 @@ public:
     FoliageRenderer();~FoliageRenderer();
     void initialize(bool shaders=true);
     void vertex(const FoliageVertex& vertex,bool animated=true) const;
-    void adopt(PlantMesh& mesh,unsigned staticFirst,unsigned movingFirst);
+    void stoneVertex(const StoneVertex& vertex) const;
+    bool stoneShader() const;
+    void adopt(PlantMesh& mesh,unsigned staticFirst,unsigned movingFirst,unsigned stoneFirst);
     void prepare(const FoliageField& field,const FoliageDraw& view,const ViewFrustum& frustum);
     void draw(int wire=0);
     const char* backend() const;

@@ -71,7 +71,9 @@ void walkTo(Explorer& explorer,const World& world,Vec3 target,const Hydrology* w
 #include "explorer_body_tests.hpp"
 #include "karst_tests.hpp"
 #include "river_shape_tests.hpp"
+#include "stone_tests.hpp"
 void registerTests() {
+    registerStoneTests();
     registerRiverShapeTests();
     registerKarstTests();
     registerExplorerBodyTests();

@@ -50,6 +50,7 @@ struct Options {
     std::optional<Phenomenon> phenomenon;
     std::optional<SnowExperiment> snowSite;
     std::optional<Biome> forestSite;
+    std::optional<StoneVisit> stones;
     std::optional<RiverKind> riverSite;
     std::optional<double> solarHour;
     std::optional<std::array<double,2>> look;
@@ -166,6 +167,10 @@ Options parseOptions() {
             else if(arg==L"--no-water-motion") options.waterMotion=false;
             else if(arg==L"--young-flora") options.youngFlora=true;
             else if(arg==L"--grove") options.grove=true;
+            else if(arg==L"--rocks") {
+                const auto name=next();options.stones=stoneVisit(std::string(name.begin(),name.end()));
+                if(!options.stones) throw std::invalid_argument("Fieldstone site must be pile, moss or dry");
+            }
             else if(arg==L"--forest") {
                 const auto value=next();options.forestSite=forestType(std::string(value.begin(),value.end()));
                 if(!options.forestSite) throw std::invalid_argument("Forest must be jungle, temperate, taiga or mixed");
@@ -299,6 +304,7 @@ public:
         if(options_.landmark) visitLandmark(*options_.landmark,options_.diveDepth.has_value(),options_.caveEntrance);
         if(options_.grove) visitGrove();
         if(options_.forestSite) visitForest(*options_.forestSite);
+        if(options_.stones) visitStones(*options_.stones);
         if(options_.meadow) visitMeadow();
         if(options_.deer) visitDeer();
         if(options_.snowSite) visitSnow(*options_.snowSite);
@@ -537,6 +543,7 @@ public:
                 << "\nice_thickness_m=" << iceHere.thickness << "\nice_cover=" << iceHere.cover << "\nice_supports=" << iceHere.supports
                 << "\nice_stored_m3=" << iceBudget.storedM3 << "\nice_frozen_m3=" << iceBudget.frozenM3 << "\nice_melted_m3=" << iceBudget.meltedM3
                 << "\nice_residual_m3=" << iceBudget.residual() << "\ncaustics_active=" << renderer_->causticsActive() << "\ncaustic_updates=" << renderer_->causticUpdates() << '\n';
+            out << "stone_shader=" << renderer_->foliageRenderer().stoneShader() << '\n';
             const auto habitat=world_.climatology(explorer_.up());
             out << "inland_water=" << habitat.inland << "\nreference_water_level_m=" << habitat.waterLevel << "\nreference_water_depth_m=" << habitat.waterDepth << "\nwetness=" << habitat.wetness << "\nsand=" << habitat.sand << '\n';
             const auto& light=renderer_->illumination();
@@ -826,6 +833,17 @@ private:
         explorer_.look(std::atan2(dot(look,east(place.position)),dot(look,north(place.position))),radians(-31));
         view_.globe=false;view_.floraInfo=true;noon();if(renderer_) renderer_->invalidate();
     }
+    void visitStones(StoneVisit kind) {
+        const auto place=findFieldstone(world_,kind);const auto p=place.position;
+        explorer_.flying=false;explorer_.teleport(world_,p);simulation_.advance(world_,p,0);explorer_.teleport(world_,p,&simulation_.water);
+        const auto delta=(place.target.up-p)*world_.config().radius;
+        const double pitch=std::atan2(place.target.elevation+.46*place.target.height-explorer_.altitude(),length(delta));
+        explorer_.look(std::atan2(dot(delta,east(p)),dot(delta,north(p))),pitch);
+        view_.globe=false;view_.floraInfo=false;view_.faunaInfo=false;noon();
+        if(renderer_) renderer_->invalidate();
+        if(window_) notice(std::string(rockName(place.target.lithology))+"  /  "+
+            (kind==StoneVisit::Pile ? std::to_string(place.members)+" stones" : kind==StoneVisit::Moss ? "mossy boulder" : "dry boulder"));
+    }
     void visitForest(Biome kind) {
         const auto place=findForest(world_,kind,view_.seconds);explorer_.flying=false;explorer_.teleport(world_,place.position);
         simulation_.advance(world_,place.position,0);explorer_.teleport(world_,place.position,&simulation_.water);
@@ -961,6 +979,10 @@ private:
         if((GetKeyState(VK_CONTROL)&0x8000)!=0) {
             if(key=='U') view_.interfaceVisible=!view_.interfaceVisible;
             else if(key=='S') openSeed();
+            else if(key=='J') modalAction([&] {
+                constexpr std::array tour{StoneVisit::Pile,StoneVisit::Moss,StoneVisit::Dry};
+                visitStones(tour[stoneIndex_++%tour.size()]);
+            });
             return;
         }
         if(key==VK_ESCAPE) {
@@ -1181,7 +1203,7 @@ private:
     CaveEntrance nextEntrance_=CaveEntrance::Hillside;
     std::size_t landmarkIndex_=0;
     std::size_t stormIndex_=0;
-    std::size_t riverIndex_=0,snowIndex_=0,forestIndex_=0,phenomenonIndex_=0;
+    std::size_t stoneIndex_=0,riverIndex_=0,snowIndex_=0,forestIndex_=0,phenomenonIndex_=0;
 };
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show) {

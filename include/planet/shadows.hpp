@@ -11,7 +11,7 @@ struct MeshFace {
     std::array<LeafUV,3> uv{};
 };
 std::vector<MeshFace> detailMesh(const SurfaceObject& object,Vec3 origin,Vec3 up,Vec3 right,bool simple,bool leafDetail=false,
-                                 std::vector<Triangle>* sprayShadows=nullptr,Color rockColor={.46f,.43f,.36f});
+                                 std::vector<Triangle>* sprayShadows=nullptr,std::optional<Color> rockColor={});
 // Closed directional volumes, with welded internal edges and near/far caps.
 std::vector<Triangle> shadowVolume(std::span<const Triangle> faces,Vec3 towardSun,double extrusion=8000,double bias=.015);
 } // namespace planet

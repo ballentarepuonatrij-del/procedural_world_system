@@ -1,5 +1,5 @@
 #include "planet/hydrology.hpp"
-#include "planet/surface_detail.hpp"
+#include "planet/stones.hpp"
 #include "planet/sound.hpp"
 #include "planet/rivers.hpp"
 #include "planet/landscape.hpp"
@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
         bool riverOutput=false,riversEnabled=true,inlandEnabled=true;std::optional<planet::RiverKind> riverSite;
         bool deer=false,faunaEnabled=true,snowEnabled=true;std::optional<double> faunaSeconds,snowSeconds;
         std::optional<planet::SnowExperiment> snowSite;
-        std::optional<planet::Biome> forestSite;
+        std::optional<planet::Biome> forestSite;std::optional<planet::StoneVisit> stones;
         std::optional<planet::Phenomenon> phenomenon;bool phenomenaEnabled=true;
         for (int i=1; i<argc; ++i) {
             const std::string arg = argv[i];
@@ -86,6 +86,10 @@ int main(int argc, char** argv) {
                 if(*snowSeconds<0 || *snowSeconds>3600) throw std::invalid_argument("Snow preview must be 0..3600 seconds");
             }
             else if(arg=="--deer") deer=true;
+            else if(arg=="--rocks") {
+                stones=planet::stoneVisit(next());
+                if(!stones) throw std::invalid_argument("Fieldstone site must be pile, moss or dry");
+            }
             else if(arg=="--forest") {
                 forestSite=planet::forestType(next());floraOutput=true;
                 if(!forestSite) throw std::invalid_argument("Forest must be jungle, temperate, taiga or mixed");
@@ -156,7 +160,7 @@ int main(int argc, char** argv) {
                 std::cout << "Lighting: [--lighting] [--sky-scene day|dusk|moonlit|moonless]\n";
                 std::cout << "Geology: [--geology] [--rock-depth 0..80000_metres] [--geology --map plates.ppm]\n";
                 std::cout << "Flowering: [--meadow] [--flora-day days_since_perihelion]\n";
-                std::cout << "Forests: [--forest jungle|temperate|taiga|mixed]; highlands: --landmark mountains|valley\n";
+                std::cout << "Forests: [--forest jungle|temperate|taiga|mixed]; highlands: --landmark mountains|valley; fieldstones: --rocks pile|moss|dry\n";
                 std::cout << "Atmosphere: [--phenomenon natural|rainbow|halo|pillar|aurora|lightning|fog|dust] [--no-phenomena]\n";
                 std::cout << "Ice: [--ice natural|freeze|thaw] [--ice-hours 0..168] [--no-ice]\n";
                 std::cout << "Snow: [--snow natural|fine|large|blizzard|drifting|thaw] [--snow-seconds 0..3600] [--no-snow]\n";
@@ -197,6 +201,11 @@ int main(int argc, char** argv) {
         if(forestSite) {
             const auto p=planet::findForest(world,*forestSite,day*86400).position;
             lat=planet::degrees(planet::latitude(p));lon=planet::degrees(planet::longitude(p));sample=true;
+        }
+        std::optional<planet::StoneObservation> fieldstone;
+        if(stones) {
+            fieldstone=planet::findFieldstone(world,*stones);
+            lat=planet::degrees(planet::latitude(fieldstone->position));lon=planet::degrees(planet::longitude(fieldstone->position));sample=true;
         }
         if(meadow) {
             const auto p=planet::findMeadow(world).position;
@@ -279,6 +288,12 @@ int main(int argc, char** argv) {
                       << ",\n  \"water_depth_m\": " << s.waterDepth
                       << ",\n  \"wetness\": " << s.wetness
                       << ",\n  \"biome\": \"" << planet::biomeName(s.biome) << '"';
+            if(fieldstone) {
+                const auto& target=fieldstone->target;
+                std::cout << ",\n  \"fieldstone\": {\"rock\": \"" << planet::rockName(target.lithology) << "\", \"members\": " << fieldstone->members
+                          << ", \"radius_m\": " << target.radius << ", \"exposed_height_m\": " << target.height
+                          << ", \"moss_potential\": " << target.moss << "}";
+            }
             if(lightingOutput) {
                 planet::SkyConditions sky;sky.altitude=s.elevation;
                 if(model && model->weather.cloudsEnabled()) {

@@ -28,6 +28,8 @@
     <Import Project="PlanetLab.Common.props" />
   </ImportGroup>
   <ItemGroup>
+    <ClCompile Include="..\src\stones.cpp" />
+    <ClCompile Include="..\src\stone_mesh.cpp" />
     <ClCompile Include="..\src\forest_stand.cpp" />
     <ClCompile Include="..\src\karst.cpp" />
     <ClCompile Include="..\src\cave_mesh.cpp" />
@@ -107,6 +109,7 @@
     <ClInclude Include="..\include\planet\snow.hpp" />
     <ClInclude Include="..\include\planet\sound.hpp" />
     <ClInclude Include="..\include\planet\state.hpp" />
+    <ClInclude Include="..\include\planet\stones.hpp" />
     <ClInclude Include="..\include\planet\surface_detail.hpp" />
     <ClInclude Include="..\include\planet\terrain_mesh.hpp" />
     <ClInclude Include="..\include\planet\tree_impostors.hpp" />

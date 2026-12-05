@@ -72,15 +72,38 @@ std::optional<DeerHabitat> riverHabitat(const World& w,std::size_t r,std::size_t
     for(double sign:{1.,-1.}) if(auto h=habitat(w,id,point.up,point.left*sign,point.width+300)) return h;
     return {};
 }
-bool path(const World& w,Vec3 start,Vec3 end,double startHeight,const std::vector<SurfaceObject>& obstacles) {
-    const double span=distance(start,end,w.config().radius);const int n=std::max(1,static_cast<int>(std::ceil(span)));
-    double previous=startHeight;
-    for(int j=1;j<=n;++j) {
-        const auto p=normalized(start*(1-j/static_cast<double>(n))+end*(j/static_cast<double>(n)));const auto g=ground(w,p);
-        if(!dry(g) || std::abs(g.bed-previous)>span/n*.6+.035 || !clear(p,g.bed,obstacles,w.config().radius)) return false;
-        previous=g.bed;
+bool clearStep(Vec3 a,Vec3 b,double floor,const std::vector<SurfaceObject>& obstacles,double radius) {
+    const auto step=(b-a)*radius;const double squared=dot(step,step);
+    if(squared<1e-16) return true;
+    for(const auto& o:obstacles) {
+        if(o.elevation+o.collisionHeight()<=floor+.25) continue;
+        const double clearance=o.collisionRadius()+.65;
+        const auto relative=(o.up-a)*radius;
+        const double along=dot(relative,step);
+        // An older save can put a deer inside a newly generated block.
+        // Allow it to walk out along a direction of increasing clearance.
+        if(along<=0) continue;
+        const auto gap=relative-step*std::min(along/squared,1.);
+        if(dot(gap,gap)<clearance*clearance) return false;
     }
     return true;
+}
+std::optional<double> path(const World& w,Vec3 start,Vec3 stepEnd,Vec3 ahead,double height,const std::vector<SurfaceObject>& obstacles) {
+    double landing=height;const double radius=w.config().radius;
+    const std::array ends{stepEnd,ahead};
+    for(std::size_t part=0;part<ends.size();++part) {
+        const auto end=ends[part];const double span=distance(start,end,radius);
+        if(span<1e-8) continue;
+        const int n=std::max(1,static_cast<int>(std::ceil(span)));const auto from=start;
+        for(int j=1;j<=n;++j) {
+            const auto p=j==n ? end : normalized(from*(1-j/static_cast<double>(n))+end*(j/static_cast<double>(n)));
+            const auto g=ground(w,p);
+            if(!dry(g) || std::abs(g.bed-height)>span/n*.6+.035 || !clearStep(start,p,std::min(height,g.bed),obstacles,radius)) return {};
+            start=p;height=g.bed;
+        }
+        if(part==0) landing=height;
+    }
+    return landing;
 }
 void targets(DeerHerd& herd,const World& w,bool drinking) {
     const double radius=w.config().radius;
@@ -235,8 +258,9 @@ void Fauna::tick(const World& w,Vec3 observer,double altitude,bool threat) {
                 // Do not reject the last dry step because a look-ahead extends into the pond.
                 const double lookAhead=atWater ? std::min(1.5,targetDistance) : 1.5;
                 const auto ahead=offset(d.up,axis,std::max(speed*dt,lookAhead),radius);
-                if(!path(w,d.up,ahead,d.elevation,herd.obstacles)) continue;
-                d.up=next;d.elevation=ground(w,next).bed;d.heading=toward(d.previous,next);d.speed=speed;d.stride+=speed*dt/(speed>4 ? 2.5 : 1.4);moved=true;break;
+                const auto landing=path(w,d.up,next,ahead,d.elevation,herd.obstacles);
+                if(!landing) continue;
+                d.up=next;d.elevation=*landing;d.heading=toward(d.previous,next);d.speed=speed;d.stride+=speed*dt/(speed>4 ? 2.5 : 1.4);moved=true;break;
             }
             if(!moved) {d.speed=0;d.heading=heading;d.stride+=dt*.12;}
             d.activity=activity;

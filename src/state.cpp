@@ -12,7 +12,7 @@
 namespace planet {
 namespace {
 // Increment the format version in both readers and writer when changing field order, types or module count.
-constexpr std::uint32_t currentVersion=6;
+constexpr std::uint32_t currentVersion=7;
 constexpr std::size_t maximumFile=64*1024*1024,maximumAllocation=128*1024*1024,headerSize=28;
 constexpr std::array<unsigned char,8> magic{'P','L','S','T','A','T','E',0};
 void check(bool value,const char* message) {if(!value) throw std::invalid_argument(message);}
@@ -48,7 +48,7 @@ public:
                 using U=std::make_unsigned_t<T>;std::uint64_t n=static_cast<U>(v);integer(n,sizeof(T));if(reading) v=std::bit_cast<T>(static_cast<U>(n));
             } else if constexpr(std::is_enum_v<T>) {
                 std::uint32_t n=static_cast<std::uint32_t>(v);value(n);
-                constexpr unsigned limit=[] {if constexpr(std::is_same_v<T,Species>)return speciesCount;else if constexpr(std::is_same_v<T,Phenomenon>)return 8U;else if constexpr(std::is_same_v<T,DeerActivity>)return 5U;else if constexpr(std::is_same_v<T,StormKind> || std::is_same_v<T,IceExperiment>)return 3U;else if constexpr(std::is_same_v<T,DetailKind> || std::is_same_v<T,FlowerPhase>)return 4U;else return 6U;}();
+                constexpr unsigned limit=[] {if constexpr(std::is_same_v<T,Species>)return speciesCount;else if constexpr(std::is_same_v<T,Phenomenon> || std::is_same_v<T,Rock>)return 8U;else if constexpr(std::is_same_v<T,DeerActivity>)return 5U;else if constexpr(std::is_same_v<T,StormKind> || std::is_same_v<T,IceExperiment>)return 3U;else if constexpr(std::is_same_v<T,DetailKind> || std::is_same_v<T,FlowerPhase>)return 4U;else return 6U;}();
                 check(n<limit,"Unknown saved enum value");if(reading)v=static_cast<T>(n);
             } else if constexpr(requires {v.has_value();v.emplace();}) {
                 bool present=v.has_value();value(present);if(reading) {if(present)v.emplace();else v.reset();}if(present)value(*v);
@@ -83,6 +83,10 @@ public:
     static void fields(Archive& a,FlowerState& v) {a(v.buds,v.bloom,v.seeds,v.phase);}
     static void fields(Archive& a,SurfaceObject& v) {a(v.id,v.kind,v.up,v.elevation,v.height,v.radius,v.angle,v.evergreen,v.species,v.suitability,v.plant,v.flowerCycle,v.flowers,v.waterDepth);
         if(a.version>=5) {a(v.competition,v.recruit);check(v.competition>=0 && v.competition<=1,"Invalid forest competition");}
+        if(a.version>=7 && v.kind==DetailKind::Rock) {
+            a(v.lithology,v.moss,v.stoneGroup);
+            check(v.moss>=0 && v.moss<=1,"Invalid fieldstone");
+        }
     }
     static void fields(Archive& a,CaveNode& v) {a(v.x,v.z,v.y,v.width,v.height);}
     static void fields(Archive& a,CaveSite& v) {a(v.id,v.anchor,v.forward,v.right,v.radius,v.base,v.coastal,v.nodes,v.links);for(auto link:v.links)check(link[0]<v.nodes.size() && link[1]<v.nodes.size(),"Invalid saved cave graph");}
@@ -170,7 +174,7 @@ public:
         state->session=session;state->metadata=meta;a(state->explorer,state->simulation);check(a.cursor==a.input.size(),"Unexpected trailing save data");
         const auto p=state->explorer.up();check(std::abs(degrees(latitude(p))-meta.latitude)<1e-7 && std::abs(degrees(longitude(p))-meta.longitude)<1e-7,"Inconsistent saved observer");
         auto& explorer=state->explorer;
-        if(format<6) {
+        if(format<7) {
             explorer.obstacles_.clear();explorer.obstacleAnchor_={};
             for(auto& herd:state->simulation.fauna.herds_) {herd.obstacles.clear();herd.obstacleCenter={};}
         }

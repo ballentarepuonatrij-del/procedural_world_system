@@ -1,4 +1,5 @@
 #include "planet/win32_foliage.hpp"
+#include "stone_shading.hpp"
 #include "planet/water_view.hpp"
 #include <windows.h>
 #include <GL/gl.h>
@@ -134,7 +135,7 @@ struct FoliageRenderer::Impl {
     Location location=entry<Location>("glGetUniformLocation");Real real=entry<Real>("glUniform1f");Integer integer=entry<Integer>("glUniform1i");Coord coord=entry<Coord>("glMultiTexCoord4f");
     using Activate=void(APIENTRY*)(GLenum);
     Activate activate=entry<Activate>("glActiveTexture");
-    GLuint atlas=0,program=0,texture=0;std::array<GLint,7> uniforms{};
+    GLuint atlas=0,program=0,texture=0,stoneGrain=0,stoneProgram=0;std::array<GLint,4> stoneUniforms{};std::array<GLint,7> uniforms{};
     std::vector<FoliageVertex> vertices,deformed;std::vector<FoliageRange> ranges;
     struct Lists {
         GLuint first=0;
@@ -150,17 +151,29 @@ struct FoliageRenderer::Impl {
             return vertices;
         }
         void draw() const {for(auto id:visible) glCallList(id);}
-    } fixed,moving;
+    } fixed,moving,stones;
     FoliageDraw view;std::size_t leaves=0,animated=0;
-    ~Impl() {if(program) deleteProgram(program);if(texture) glDeleteTextures(1,&texture);if(atlas) glDeleteTextures(1,&atlas);}
+    ~Impl() {if(stoneGrain) glDeleteTextures(1,&stoneGrain);if(stoneProgram) deleteProgram(stoneProgram);if(program) deleteProgram(program);if(texture) glDeleteTextures(1,&texture);if(atlas) glDeleteTextures(1,&atlas);}
     void setup() {
         if(!createShader || !source || !compile || !deleteShader || !link || !use || !deleteProgram || !shaderStatus || !programStatus || !createProgram || !attach || !location || !real || !integer || !coord || !activate) return;
-        GLint units=0;glGetIntegerv(0x8B4C,&units);if(units<1) return;
         const auto shader=[&](GLenum type,const char* text) {const auto id=createShader(type);source(id,1,&text,nullptr);compile(id);GLint ok=0;shaderStatus(id,0x8B81,&ok);if(!ok) {deleteShader(id);return GLuint{};}return id;};
-        const auto vertex=shader(0x8B31,vertexSource),fragment=shader(0x8B30,fragmentSource);
-        if(vertex && fragment) {program=createProgram();attach(program,vertex);attach(program,fragment);link(program);GLint ok=0;programStatus(program,0x8B82,&ok);if(!ok) {deleteProgram(program);program=0;}}
-        if(vertex) deleteShader(vertex);
-        if(fragment) deleteShader(fragment);
+        const auto linkSources=[&](const char* vs,const char* fs) {
+            const auto v=shader(0x8B31,vs),f=shader(0x8B30,fs);GLuint id=0;
+            if(v && f) {
+                id=createProgram();attach(id,v);attach(id,f);link(id);GLint ok=0;programStatus(id,0x8B82,&ok);
+                if(!ok) {deleteProgram(id);id=0;}
+            }
+            if(v) deleteShader(v);
+            if(f) deleteShader(f);
+            return id;
+        };
+        stoneProgram=linkSources(stoneVertexShader,stoneFragmentShader);
+        if(stoneProgram) {
+            constexpr std::array names{"sunEnabled","lampEnabled","wire","fogMode"};
+            for(std::size_t i=0;i<names.size();++i) stoneUniforms[i]=location(stoneProgram,names[i]);
+        }
+        GLint units=0;glGetIntegerv(0x8B4C,&units);if(units<1) return;
+        program=linkSources(vertexSource,fragmentSource);
         if(!program) return;
         GLint previous=0;glGetIntegerv(0x8B8D,&previous);use(program);integer(location(program,"bends"),1);integer(location(program,"leaves"),0);
         constexpr std::array names{"waveSin","waveCos","sunEnabled","lampEnabled","wire","fogMode","motion"};
@@ -174,12 +187,14 @@ struct FoliageRenderer::Impl {
 };
 FoliageRenderer::FoliageRenderer()=default;
 FoliageRenderer::~FoliageRenderer()=default;
-void FoliageRenderer::initialize(bool shaders) {impl_=std::make_unique<Impl>();impl_->atlas=uploadLeaves();if(shaders) impl_->setup();}
+void FoliageRenderer::initialize(bool shaders) {impl_=std::make_unique<Impl>();impl_->atlas=uploadLeaves();if(shaders) impl_->setup();impl_->stoneGrain=uploadStoneGrain(stoneShader());}
 const char* FoliageRenderer::backend() const {return impl_ && impl_->program ? "vertex-plant-springs" : "cpu-bounded";}
+bool FoliageRenderer::stoneShader() const {return impl_ && impl_->stoneProgram;}
 std::size_t FoliageRenderer::leafVertices() const {return impl_ ? impl_->leaves : 0;}
 std::size_t FoliageRenderer::animatedVertices() const {return impl_ ? impl_->animated : 0;}
-void FoliageRenderer::adopt(PlantMesh& mesh,unsigned staticFirst,unsigned movingFirst) {
+void FoliageRenderer::adopt(PlantMesh& mesh,unsigned staticFirst,unsigned movingFirst,unsigned stoneFirst) {
     auto& p=*impl_;p.leaves=mesh.leafVertices;
+    p.stones={stoneFirst,std::move(mesh.stoneBatches),{}};
     p.fixed={staticFirst,std::move(mesh.staticBatches),{}};
     p.moving={movingFirst,std::move(mesh.movingBatches),{}};
     if(!p.program) {
@@ -200,9 +215,20 @@ void FoliageRenderer::vertex(const FoliageVertex& v,bool animated) const {
     }
     glVertex3d(v.position.x,v.position.y,v.position.z);
 }
+void FoliageRenderer::stoneVertex(const StoneVertex& v) const {
+    Color color=v.rock;
+    if(impl_->stoneProgram) {
+        glTexCoord4d(v.grain.x,v.grain.y,v.grain.z,v.bed);
+        impl_->coord(0x84C1,v.moss,v.snow,static_cast<float>(v.lithology),0);
+    } else {
+        color=stoneSurfaceColor(v);
+        glTexCoord2d(.78*(v.grain.x+.47*v.grain.y),.78*(v.grain.z+.72*v.grain.y));
+    }
+    glColor3f(color.r,color.g,color.b);glNormal3d(v.normal.x,v.normal.y,v.normal.z);glVertex3d(v.position.x,v.position.y,v.position.z);
+}
 void FoliageRenderer::prepare(const FoliageField& field,const FoliageDraw& view,const ViewFrustum& frustum) {
     auto& p=*impl_;p.view=view;p.animated=0;
-    p.fixed.select(frustum,0,0);
+    p.fixed.select(frustum,0,0);p.stones.select(frustum,0,0);
     const auto visible=p.moving.select(frustum,view.enabled ? field.maximumBend() : 0,view.enabled ? view.windStrength : 0);
     if(!view.enabled || !visible || field.roots().empty()) return;
     const auto local=[&](Vec3 v){return Vec3{dot(v,view.east),dot(v,view.up),dot(v,view.north)};};
@@ -240,7 +266,20 @@ void FoliageRenderer::prepare(const FoliageField& field,const FoliageDraw& view,
 void FoliageRenderer::draw(int wire) {
     auto& p=*impl_;
     glPushAttrib(GL_ENABLE_BIT|GL_LIGHTING_BIT|GL_TEXTURE_BIT|GL_CURRENT_BIT|GL_COLOR_BUFFER_BIT);
-    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,p.atlas);
+    glEnable(GL_TEXTURE_2D);
+    if(!p.stones.visible.empty()) {
+        glBindTexture(GL_TEXTURE_2D,p.stoneGrain);glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_MODULATE);glDisable(GL_ALPHA_TEST);
+        GLint previous=0;
+        if(p.stoneProgram) {
+            glGetIntegerv(0x8B8D,&previous);p.use(p.stoneProgram);
+            p.real(p.stoneUniforms[0],glIsEnabled(GL_LIGHT0) ? 1.f : 0.f);p.real(p.stoneUniforms[1],glIsEnabled(GL_LIGHT1) ? 1.f : 0.f);
+            p.real(p.stoneUniforms[2],static_cast<float>(wire));GLint fog=0;glGetIntegerv(GL_FOG_MODE,&fog);
+            p.real(p.stoneUniforms[3],!glIsEnabled(GL_FOG) ? 0.f : fog==GL_EXP ? 1.f : 2.f);
+        }
+        p.stones.draw();
+        if(p.stoneProgram) p.use(static_cast<GLuint>(previous));
+    }
+    glBindTexture(GL_TEXTURE_2D,p.atlas);
     glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_MODULATE);
     glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,static_cast<float>(leafCutoff)/255.f);
     // Nearby plants write depth first so their leaves occlude the distant forest.

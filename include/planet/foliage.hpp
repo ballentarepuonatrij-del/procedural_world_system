@@ -25,6 +25,8 @@ struct FoliageBatch {
     double sweptRadius(double bend,double windStrength) const;
 };
 std::vector<FoliageBatch> foliageBatches(std::span<const FoliageVertex> vertices);
+struct StoneVertex;
+std::vector<FoliageBatch> foliageBatches(std::span<const StoneVertex> vertices);
 bool flexiblePlant(const SurfaceObject& object);
 FoliageRoot foliageRoot(const SurfaceObject& object,double radius);
 Vec3 foliageWindTarget(const FoliageRoot& root,Vec3 wind);

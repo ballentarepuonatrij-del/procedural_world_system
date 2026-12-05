@@ -1,9 +1,21 @@
 #include "tree_mesh.hpp"
+#include "planet/stones.hpp"
 
 namespace planet {
 std::vector<MeshFace> detailMesh(const SurfaceObject& object,Vec3 origin,Vec3 up,Vec3 right,bool simple,bool leafDetail,
-                                 std::vector<Triangle>* sprayShadows,Color rockColor) {
+                                 std::vector<Triangle>* sprayShadows,std::optional<Color> rockColor) {
     std::vector<MeshFace> faces;bool sheets=false;
+    if(object.kind==DetailKind::Rock) {
+        std::vector<StoneVertex> stone;
+        appendStoneMesh(object,origin,up,right,simple ? StoneLod::Far : StoneLod::Near,0,stone,sprayShadows);
+        const auto reference=rockBaseColor(object.lithology);
+        for(std::size_t i=0;i<stone.size();i+=3) {
+            auto& v=stone[i];
+            if(rockColor) v.rock={rockColor->r*v.rock.r/reference.r,rockColor->g*v.rock.g/reference.g,rockColor->b*v.rock.b/reference.b};
+            faces.push_back({{v.position,stone[i+1].position,stone[i+2].position},stoneSurfaceColor(v)});
+        }
+        return faces;
+    }
     right=rotate(right,up,object.angle);
     const Vec3 back=cross(right,up);
     const auto transform=[&](Vec3 p) { return origin+right*p.x+up*p.y+back*p.z; };
@@ -237,7 +249,7 @@ std::vector<MeshFace> detailMesh(const SurfaceObject& object,Vec3 origin,Vec3 up
     }
     switch(object.kind) {
         case DetailKind::Rock:
-            mound({0,h*0.32,0},{r,h*0.68,r*0.82},{rockColor.r*variation,rockColor.g*variation,rockColor.b*variation},101);
+            // Stones are finished before the plant geometry above.
             break;
         case DetailKind::Shrub:
         case DetailKind::Tree: {

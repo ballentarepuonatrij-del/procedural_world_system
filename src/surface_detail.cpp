@@ -1,5 +1,6 @@
 #include "planet/surface_detail.hpp"
 #include "planet/rivers.hpp"
+#include "planet/stones.hpp"
 #include "forest_stand.hpp"
 #include <stdexcept>
 
@@ -142,7 +143,7 @@ static std::vector<SurfaceObject> collectSites(const World& world,Vec3 center,do
     constexpr std::array<Vec3,6> faces{{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
     for(unsigned layer=0;layer<3;++layer) {
         if((layer==1 && !groundCover) || (layer==2 && !world.modules().enabled(Module::Biomes))) continue;
-        const double margin=layer==1 ? 0. : halo+(resolve && layer==2 ? seedReach : 0.);
+        const double margin=layer==1 ? 0. : layer==0 && !treesOnly ? std::max(halo,stonePileReach) : halo+(resolve && layer==2 ? seedReach : 0.);
         const double reach=layer==1 ? std::min(radius,80.0) : radius+margin;
         const double cell=layer==0 ? 24.0 : layer==1 ? 5.0 : 16.0;
         for(std::size_t faceIndex=0;faceIndex<faces.size();++faceIndex) {
@@ -221,13 +222,15 @@ static std::vector<SurfaceObject> collectSites(const World& world,Vec3 center,do
                         object.radius=object.height*(0.22+0.10*randomUnit(id+6));
                         object.evergreen=habitat.temperature<285;
                     } else if(choice>0.76 && slope<1.2 && habitat.biome!=Biome::Ice) {
-                        object.height=0.35+2.3*std::pow(randomUnit(id+5),2);
-                        object.radius=object.height*(0.65+0.45*randomUnit(id+6));
+                        if(!treesOnly && !habitat.freshwater && distance<=radius+stonePileReach)
+                            placeFieldstones(world,object,habitat,dx,dy,center,radius,result);
+                        continue;
                     } else if(plants && choice<0.72 && choice>0.60) {
                         object.kind=DetailKind::Shrub;
                         object.height=0.7+0.8*randomUnit(id+5); object.radius=object.height*0.75;
                     } else continue;
                 }
+                if(!resolve && !treesOnly && distance>radius) continue;
                 if(treesOnly && object.kind!=DetailKind::Tree) continue;
                 if(object.kind!=DetailKind::Rock) {
                     const double rockiness=clamp(.5+.6*patches.value(p*(planetRadius/47)+Vec3{3,7,2}),0.0,1.0);

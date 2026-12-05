@@ -261,10 +261,10 @@ void Renderer::beginUpload(SceneMesh scene) {
     discardUpload();MeshUpload upload;upload.scene=std::move(scene);upload.epoch=terrainEpoch_;
     constexpr std::size_t chunk=3072;
     const auto& mesh=upload.scene.terrain;
-    const std::array sizes{mesh.terrain.size(),mesh.caves.size(),mesh.grid.size(),upload.scene.shadows.size()*3,upload.scene.plants.vertices.size(),upload.scene.grass.vertices.size(),upload.scene.plants.moving.size()};
+    const std::array sizes{mesh.terrain.size(),mesh.caves.size(),mesh.grid.size(),upload.scene.shadows.size()*3,upload.scene.plants.vertices.size(),upload.scene.grass.vertices.size(),upload.scene.plants.moving.size(),upload.scene.plants.stones.size()};
     std::size_t count=0;
     for(std::size_t i=0;i<sizes.size();++i) {
-        const auto block=i==4 || i==6 ? foliageBatchVertices : chunk;
+        const auto block=i==4 || i>=6 ? foliageBatchVertices : chunk;
         upload.chunks[i]=i==0 ? mesh.batches.size() : (sizes[i]+block-1)/block;count+=upload.chunks[i];
     }
     upload.lists=glGenLists(static_cast<GLsizei>(count));
@@ -282,8 +282,8 @@ void Renderer::advanceUpload(const Flora& flora) {
     // uploaded mesh, and budget driver work independently of CPU generation.
     do {
         std::size_t section=0,part=upload.next;
-        while(section<6 && part>=upload.chunks[section]) part-=upload.chunks[section++];
-        const auto block=section==4 || section==6 ? foliageBatchVertices : chunk;
+        while(section+1<upload.chunks.size() && part>=upload.chunks[section]) part-=upload.chunks[section++];
+        const auto block=section==4 || section>=6 ? foliageBatchVertices : chunk;
         const auto first=part*block;
         glNewList(upload.lists+static_cast<GLuint>(upload.next),GL_COMPILE);glBegin(section==2 ? GL_LINES : GL_TRIANGLES);
         if(section==0) emitTerrainBatch(materials_,mesh,part);
@@ -295,6 +295,8 @@ void Renderer::advanceUpload(const Flora& flora) {
         } else if(section==4) {
             for(std::size_t i=first;i<std::min(first+block,scene.plants.vertices.size());++i)
                 foliagePainter_.vertex(scene.plants.vertices[i],false);
+        } else if(section==7) {
+            for(std::size_t i=first;i<std::min(first+block,scene.plants.stones.size());++i) foliagePainter_.stoneVertex(scene.plants.stones[i]);
         } else if(section==6) {
             for(std::size_t i=first;i<std::min(first+block,scene.plants.moving.size());++i) foliagePainter_.vertex(scene.plants.moving[i]);
         } else if(section==2) {
@@ -309,8 +311,8 @@ void Renderer::advanceUpload(const Flora& flora) {
         glEnd();glEndList();++upload.next;
     } while(upload.next<count && std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<3);
     if(upload.next<count) return;
-    const std::array<GLuint,7> parents{0,caves_,terrainGrid_,shadows_,0,grass_,0};
-    std::array<GLuint,7> firstList{};std::size_t offset=0;
+    const std::array<GLuint,8> parents{0,caves_,terrainGrid_,shadows_,0,grass_,0,0};
+    std::array<GLuint,8> firstList{};std::size_t offset=0;
     for(std::size_t section=0;section<parents.size();++section) {
         firstList[section]=upload.lists+static_cast<GLuint>(offset);
         if(parents[section]) {
@@ -330,36 +332,38 @@ void Renderer::advanceUpload(const Flora& flora) {
     const bool validShadow=sameFlora && scene.hasShadows;
     if(localPlantLists_) glDeleteLists(localPlantLists_,localPlantListCount_);
     localPlantLists_=0;localPlantListCount_=0;
-    adoptTerrain(std::move(mesh));adoptObjects(std::move(scene.plants),scene.flora,firstList[4],firstList[6]);shadowDirty_=!validShadow;
+    adoptTerrain(std::move(mesh));adoptObjects(std::move(scene.plants),scene.flora,firstList[4],firstList[6],firstList[7]);shadowDirty_=!validShadow;
     grassPainter_.adopt(std::move(scene.grass));
     meshUpload_.reset();++terrainUploads_;
 }
 void Renderer::buildObjects(const World& world,const Flora& flora) {
     DrawTimer timer{timings_.plants};
     auto mesh=makePlantMesh(objectSites_,anchor_,east_,north_,world.config().radius,flora);
-    const auto count=static_cast<GLsizei>(mesh.staticBatches.size()+mesh.movingBatches.size());
+    const auto count=static_cast<GLsizei>(mesh.staticBatches.size()+mesh.movingBatches.size()+mesh.stoneBatches.size());
     const auto lists=count ? glGenLists(count) : 0;
     if(count && !lists) throw std::runtime_error("Cannot allocate plant display lists");
     GLuint next=lists;
-    const auto compile=[&](const auto& vertices,bool animated) {
+    const auto compile=[&](const auto& vertices,auto emit) {
         for(std::size_t i=0;i<vertices.size();i+=foliageBatchVertices) {
             glNewList(next++,GL_COMPILE);glBegin(GL_TRIANGLES);
-            for(std::size_t j=i;j<std::min(vertices.size(),i+foliageBatchVertices);++j) foliagePainter_.vertex(vertices[j],animated);
+            for(std::size_t j=i;j<std::min(vertices.size(),i+foliageBatchVertices);++j) emit(vertices[j]);
             glEnd();glEndList();
         }
     };
-    compile(mesh.vertices,false);const auto movingFirst=next;compile(mesh.moving,true);
+    compile(mesh.vertices,[&](const auto& v){foliagePainter_.vertex(v,false);});
+    const auto movingFirst=next;compile(mesh.moving,[&](const auto& v){foliagePainter_.vertex(v);});
+    const auto stoneFirst=next;compile(mesh.stones,[&](const auto& v){foliagePainter_.stoneVertex(v);});
     if(localPlantLists_) glDeleteLists(localPlantLists_,localPlantListCount_);
     localPlantLists_=lists;localPlantListCount_=count;
-    adoptObjects(std::move(mesh),flora,lists,movingFirst);
+    adoptObjects(std::move(mesh),flora,lists,movingFirst,stoneFirst);
     auto grass=makeGrassMesh(grassRoots_,anchor_,world.config().radius,flora);
     glNewList(grass_,GL_COMPILE);glBegin(GL_TRIANGLES);
     for(const auto& v:grass.vertices) grassPainter_.vertex(v);
     glEnd();glEndList();grassPainter_.adopt(std::move(grass));
 }
-void Renderer::adoptObjects(PlantMesh mesh,const Flora& flora,GLuint staticFirst,GLuint movingFirst) {
+void Renderer::adoptObjects(PlantMesh mesh,const Flora& flora,GLuint staticFirst,GLuint movingFirst,GLuint stoneFirst) {
     foliageField_.synchronize(mesh.foliage);
-    foliagePainter_.adopt(mesh,staticFirst,movingFirst);
+    foliagePainter_.adopt(mesh,staticFirst,movingFirst,stoneFirst);
     ++shadowRevision_;discardSunUpload();
     if(sunChunks_) glDeleteLists(sunChunks_,sunChunksCount_);
     sunChunks_=0;sunChunksCount_=0;
@@ -1847,13 +1851,14 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
     text(35,h-31,view.globe ? "RMB drag: rotate   LMB: travel   TAB surface   ESC settings   CTRL+U interface" :
         (view.captured ? "ESC release mouse" : "CLICK look / ESC settings") + std::string("   WASD  F fly  TAB globe  CTRL+U interface"),white);
     if(view.help) {
-        rect(w-358,h-232,336,165,panel,0.9f);
-        text(w-340,h-208,explorer.flying ? "FLIGHT / "+fixed(explorer.flightSpeed,0)+" m/s" : (explorer.swimming() ? "SWIM / 1.6 m/s + CURRENT" : "WALK / 2.5 m/s"),mint);
-        text(w-340,h-185,"SHIFT faster   SPACE jump / up",white);
-        text(w-340,h-164,"CTRL down      WHEEL flight speed",white);
-        text(w-340,h-143,"F5 save  F9 load  CTRL+S seed",white);
-        text(w-340,h-122,"SHIFT+T sky   F6 weather   HOME landing",white);
-        text(w-340,h-101,"F7 rivers  X forests  J rocks  G geology",muted);
+        rect(w-358,h-253,336,186,panel,0.9f);
+        text(w-340,h-229,explorer.flying ? "FLIGHT / "+fixed(explorer.flightSpeed,0)+" m/s" : (explorer.swimming() ? "SWIM / 1.6 m/s + CURRENT" : "WALK / 2.5 m/s"),mint);
+        text(w-340,h-206,"SHIFT faster   SPACE jump / up",white);
+        text(w-340,h-185,"CTRL down      WHEEL flight speed",white);
+        text(w-340,h-164,"F5 save  F9 load  CTRL+S seed",white);
+        text(w-340,h-143,"SHIFT+T sky   F6 weather   HOME landing",white);
+        text(w-340,h-122,"F7 rivers  X forests   G geology",muted);
+        text(w-340,h-101,"J landforms   CTRL+J stones",muted);
         text(w-340,h-80,"F4 lakes F10 coast F11 deer F12 snow",mint);
     }
     if(!view.globe || geology) {
@@ -1876,7 +1881,7 @@ bool globeHudHit(const ViewState& view,int x,int y) {
     return inside(22,22,292,86) || inside(22,120,292,238) || inside(22,view.height-242,292,174) ||
         inside(view.width-288,22,266,58) || inside(view.width-288,85,266,301) ||
         inside(view.width/2-90,45,180,20) ||
-        inside(22,view.height-51,view.width-44,29) || (view.help && inside(view.width-358,view.height-232,336,165));
+        inside(22,view.height-51,view.width-44,29) || (view.help && inside(view.width-358,view.height-253,336,186));
 }
 void Renderer::capture(const std::filesystem::path& path,int width,int height) const {
     std::vector<unsigned char> pixels(static_cast<std::size_t>(width*height*3));

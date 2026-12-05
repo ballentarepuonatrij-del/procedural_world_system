@@ -50,7 +50,7 @@ jobs:
           if (!(Test-Path PlanetLab.exe)) { throw 'Missing desktop application' }
           & .\planet_cli.exe --seed 42 --sample 12 25
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($suite in 'sound', 'water_view', 'water_motion', 'state', 'karst', 'forest', 'river_shape') {
+          foreach ($suite in 'sound', 'water_view', 'water_motion', 'state', 'karst', 'forest', 'river_shape', 'rocks') {
             & .\planet_tests.exe $suite
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

@@ -2,7 +2,7 @@
 #include "planet/hydrology.hpp"
 #include "planet/rivers.hpp"
 #include "planet/footing.hpp"
-#include "planet/shadows.hpp"
+#include "planet/stones.hpp"
 #include "planet/materials.hpp"
 #include "planet/grass.hpp"
 #include "planet/foliage.hpp"
@@ -13,7 +13,7 @@ namespace planet {
 struct TerrainVertex {Vec3 position,normal;Color color;double u,v;SurfaceMaterial material{};float skyView=1,snowDepth=0;};
 struct GridVertex {Vec3 position;float alpha;};
 struct SurfaceWaterVertex {Vec3 up,position;double altitude;bool available,river;double spacing;bool inland=false,wetland=false;double level=0;};
-struct PlantSite {SurfaceObject object;Vec3 base;double snowDepth=0;Color rockColor{.46f,.43f,.36f};};
+struct PlantSite {SurfaceObject object;Vec3 base;double snowDepth=0;Vec3 supportNormal{};};
 class CanopyCover {
 public:
     void addTree(Vec3 base,double radius);
@@ -25,7 +25,8 @@ private:
 };
 struct PlantMesh {
     std::vector<FoliageVertex> vertices,moving;
-    std::vector<FoliageBatch> staticBatches,movingBatches;
+    std::vector<StoneVertex> stones;
+    std::vector<FoliageBatch> staticBatches,movingBatches,stoneBatches;
     std::vector<FoliageRoot> foliage;
     std::vector<FoliageRange> ranges;
     std::size_t leafVertices=0;

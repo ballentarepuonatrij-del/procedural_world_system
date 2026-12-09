@@ -91,7 +91,19 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
     const double magnitude = length(tangent);
     if (magnitude > 1) tangent = tangent/magnitude;
     const double snowDepth=water && !underground_ ? water->snow.sample(up_).depth : 0;
-    const double speed = flying ? std::min(flightSpeed*(input.sprint ? 8 : 1),cave_ ? 30.0 : 160000.0) :
+    const auto groundAt=[&](Vec3 p) {return water ? water->ground(world,p) : world.elevation(p);};
+    constexpr double caveFlightLimit=30.0;
+    bool inPassage=cave_ && underground_;
+    if(flying && cave_ && !underground_) {
+        // An open entrance has no roof. The boots cross into it at the local ground level.
+        const auto passage=cave_->passage(up_);
+        const double boots=altitude_-eyeHeight;
+        if(passage.valid() && boots<passage.ceiling && altitude_>passage.floor) {
+            const double ground=groundAt(up_);
+            inPassage=passage.ceiling>=ground && boots<ground;
+        }
+    }
+    const double speed = flying ? std::min(flightSpeed*(input.sprint ? 8 : 1),inPassage ? caveFlightLimit : 160000.0) :
         (swimming_ ? (input.sprint ? 2.6 : 1.6) : (input.sprint ? 8.0 : 2.5)/std::max(1.0,1+2*(onIce ? 0 : liquid.depth)+2.5*snowDepth));
     Vec3 velocity=tangent*speed;
     swimDrive_=swimming_ ? velocity+up_*(vertical*speed) : Vec3{};
@@ -108,6 +120,7 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
         const Vec3 axis = normalized(cross(up_,velocity));
         up_ = normalized(rotate(up_,axis,angle));
         heading_ = normalized(rotate(heading_,axis,angle));
+        if(flying) cave_=world.caveSite(up_);
     }
     if(!flying && angle>0 && !underground_) {
         for(const auto& object:obstacles_) {
@@ -127,13 +140,13 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
     const auto liquidFor=[&](Vec3 p)->const LiquidSample& {return length(p-previous)<1e-15 ? liquid : advancedLiquid;};
     struct Space { double floor,ceiling; bool roof,inCavity; };
     const auto column=[&](Vec3 p) {
-        const double surface=water ? water->ground(world,p) : world.elevation(p);
+        const double surface=groundAt(p);
         Space result{surface+(water ? water->snow.walkingDepth(p) : 0),1e8,false,false};
         if(cave_) {
             const auto c=cave_->passage(p);
             if(c.valid() && c.floor<surface) {
                 if(c.ceiling>=surface) result={c.floor,1e8,false,true};
-                else if(underground_ || altitude_<surface-0.10) result={c.floor,c.ceiling,true,true};
+                else if(underground_ || ((!flying || inPassage) && altitude_<surface-0.10)) result={c.floor,c.ceiling,true,true};
             }
         }
         return result;
@@ -156,9 +169,11 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
         return space;
     };
     auto space=spaceAt(up_);
-    if(angle>0 && cave_ && (space.ceiling-std::max(space.floor,altitude_-eyeHeight)<eyeHeight+0.20 ||
-       (underground_ && space.floor>altitude_-eyeHeight+speed*dt*1.1+0.08))) {
-        up_=previous; heading_=previousHeading; space=spaceAt(up_);
+    if(angle>0 && (cave_ || inPassage) && (space.ceiling-std::max(space.floor,altitude_-eyeHeight)<eyeHeight+0.20 ||
+       (inPassage && space.floor>altitude_-eyeHeight+speed*dt*1.1+0.08))) {
+        up_=previous; heading_=previousHeading;
+        if(flying) cave_=world.caveSite(previous);
+        space=spaceAt(up_);
     }
     double floor=space.floor+eyeHeight;
     // Prevent walking up cliffs; airborne collisions still resolve against the new surface.
@@ -167,7 +182,13 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
         space=spaceAt(up_); floor=space.floor+eyeHeight;
     }
     if (flying) {
-        altitude_ += input.vertical*speed*dt;
+        double rise=input.vertical*speed*dt;
+        if(!inPassage && space.inCavity && rise<0 && speed>caveFlightLimit) {
+            // Only the part of this step below the lip uses the passage speed.
+            const double aboveLip=std::max(0.,altitude_-eyeHeight-groundAt(up_));
+            if(-rise>aboveLip) rise=-aboveLip+(rise+aboveLip)*(caveFlightLimit/speed);
+        }
+        altitude_ += rise;
         altitude_ = clamp(altitude_,floor,100000.0);
         verticalSpeed_ = 0; grounded_ = altitude_ <= floor+0.01;
     } else if(swimming_) {

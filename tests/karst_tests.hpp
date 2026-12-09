@@ -6,6 +6,68 @@ void walkKarstRoute(Explorer& e,const World& w,const CaveSite& site,std::size_t 
     }
 }
 void registerKarstTests() {
+    test("karst","Open-air flight keeps the selected speed over karst",[] {
+        Config config;config.seed=6996;World w(config);
+        const auto start=direction(radians(7.765604735182),radians(-70.29537375162));
+        const auto cave=w.caveSite(start);
+        require(cave && !cave->passage(start).valid(),"Reported position is near a cave, outside its passages");
+        for(const bool boost:{false,true}) for(const int fps:{30,60}) {
+            Explorer e(w);e.teleport(w,start);e.flying=true;e.flightSpeed=20000;
+            const double altitude=1687.581368247;
+            e.update(w,{0,0,1,false,false},(altitude-e.altitude())/e.flightSpeed);
+            near(e.altitude(),altitude,1e-7,"Climb freely above the site");
+            e.look(radians(89.19255584516),0);
+            for(int i=0;i<fps;++i) e.update(w,{1,0,0,boost,false},1./fps);
+            const double arc=std::atan2(length(cross(start,e.up())),dot(start,e.up()));
+            near(arc*(config.radius+altitude),e.flightSpeed*(boost ? 8 : 1),.01,"Selected distance in one second of flight");
+        }
+    });
+    test("karst","Fast flight crosses a shaft lip and stays above closed roofs",[] {
+        World w;const auto place=w.findLandmark(Landform::Karst,w.findLand());
+        const auto site=w.caveSite(place.position).value();
+        const auto shaft=site.karst->shaft;
+        const auto opening=site.directionAt(shaft.x,shaft.z);
+        Explorer e(w);e.teleport(w,opening);e.flying=true;e.flightSpeed=20000;
+        const double lip=w.elevation(opening)+Explorer::eyeHeight;
+        const double tick=1./120;
+        e.update(w,{0,0,1,false,false},10./e.flightSpeed);
+        near(e.altitude(),lip+10,1e-6,"Full ascent speed directly above an opening");
+        e.update(w,{0,0,-1,false,false},tick);
+        near(e.altitude(),lip-30*(tick-10./e.flightSpeed),1e-6,"Descent slows where the boots cross the lip");
+        const double inside=e.altitude();
+        e.update(w,{0,0,-1,true,false},.1);
+        near(e.altitude(),inside-3,1e-6,"Boost also respects passage clearance in an unroofed shaft");
+        auto sideways=e;
+        sideways.update(w,{0,0,-1,false,false},.5);
+        sideways.update(w,{1,0,0,true,false},1);
+        require(length(sideways.up()-opening)*site.radius<15 && sideways.altitude()<lip-14,
+                "The shaft wall stops lateral flight below the rim");
+        e.flightSpeed=12;e.update(w,{0,0,1,false,false},.1);
+        near(e.altitude(),inside-1.8,1e-6,"A slower selected speed still works in the shaft");
+        e.flightSpeed=20000;e.update(w,{0,0,1,false,false},.15);
+        require(e.altitude()>lip+100,"Selected speed resumes on clearing the lip");
+
+        const auto gallery=site.nodes[4];
+        const auto roof=site.directionAt(gallery.x,gallery.z);
+        const double top=w.elevation(roof)+Explorer::eyeHeight;
+        require(site.passage(roof).ceiling<top-25,"Covered gallery has solid overburden");
+        e.teleport(w,roof);e.update(w,{0,0,1,false,false},.01);
+        near(e.altitude(),top+200,1e-6,"Full flight speed over a covered gallery");
+        e.update(w,{0,0,-1,true,false},.1);
+        near(e.altitude(),top,1e-6,"Fast descent stops on the roof's outer surface");
+        require(!e.underground(),"Surface observer stays outside the gallery");
+        const auto approach=site.directionAt(0,-50);
+        e.teleport(w,approach);
+        require(e.altitude()<top-5,"Approach uphill from below the roof elevation");
+        const double bearing=std::atan2(dot(roof,east(approach)),dot(roof,north(approach)));
+        e.look(bearing,0);
+        const double angle=std::atan2(length(cross(approach,roof)),dot(approach,roof));
+        const double duration=angle*(site.radius+e.altitude())/(8*e.flightSpeed);
+        require(duration<tick,"The boosted step spans the entrance and reaches the roof");
+        e.update(w,{1,0,0,true,false},duration);
+        near(length(e.up()-roof)*site.radius,0,.001,"Fast exterior flight reaches the hillside");
+        near(e.altitude(),top,.001,"An uphill flight cannot enter a covered gallery through the rock");
+    });
     test("karst","Seeded junctions, relief and drip points regenerate with the same clear routes",[] {
         std::set<std::size_t> topologies;
         for(std::uint64_t id=1;id<=32;++id) {

@@ -1,4 +1,10 @@
-# Скачать PlanetLab 0.41.0
+# Скачать PlanetLab 0.41.1
+
+Исправлена потеря скорости в полёте над карстовыми участками. Версия 0.41.1 открывает существующие сохранения. Для сборки исходников установите компоненты из `.vsconfig` и откройте `PlanetLab.sln` в Visual Studio 2026.
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.41.1-win64.zip) · [Исходники и решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.41.1-source.zip) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+## Валуны и каменные россыпи 0.41.0
 
 [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.41.0-win64.zip) · [Исходники и готовое решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.41.0-source.zip) · [Кадры валунов, мха и россыпей](images/rocks-0.41.0.jpg) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
 

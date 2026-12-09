@@ -1,6 +1,12 @@
-# Скачать PlanetLab 0.42.0
+# Скачать PlanetLab 0.42.1
 
 Главное меню запоминает Seed и открывает сохранённые миры. В игре **Esc** открывает паузу, опыты и скорость времени находятся в **Настройки → Опытные**. Для сборки исходников установите компоненты из `.vsconfig` и откройте `PlanetLab.sln` в Visual Studio 2026.
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.42.1-win64.zip) · [Исходники и решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.42.1-source.zip) · [Кадры меню](images/menus-0.42.0.jpg) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+В 0.42.1 сочетание **Alt+Z** переключает интерфейс во время полёта и сохраняет высоту. Левый Alt отдельно отвечает за спуск.
+
+## Главное меню 0.42.0
 
 [Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.42.0-win64.zip) · [Исходники и решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.42.0-source.zip) · [Кадры меню](images/menus-0.42.0.jpg) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
 

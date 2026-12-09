@@ -43,6 +43,7 @@
     <ClCompile Include="..\src\renderer.cpp" />
     <ClCompile Include="..\src\win32_audio.cpp" />
     <ClCompile Include="..\src\win32_dialogs.cpp" />
+    <ClCompile Include="..\src\win32_menus.cpp" />
     <ClCompile Include="..\src\win32_explorer.cpp" />
     <ClInclude Include="..\src\stone_shading.hpp" />
     <ClCompile Include="..\src\win32_stone_shading.cpp" />
@@ -57,6 +58,7 @@
     <ClInclude Include="..\include\planet\renderer.hpp" />
     <ClInclude Include="..\include\planet\win32_audio.hpp" />
     <ClInclude Include="..\include\planet\win32_dialogs.hpp" />
+    <ClInclude Include="..\src\win32_controls.hpp" />
     <ClInclude Include="..\include\planet\win32_explorer.hpp" />
     <ClInclude Include="..\include\planet\win32_foliage.hpp" />
     <ClInclude Include="..\include\planet\win32_grass.hpp" />

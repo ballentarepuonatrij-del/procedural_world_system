@@ -4,6 +4,21 @@ struct StateFixture {
     StateFixture():explorer(world),simulation(world,explorer.up(),session.seconds) {explorer.teleport(world,explorer.up(),&simulation.water);}
 };
 void registerStateTests() {
+    test("state","Reset combined experiments in a restored world",[] {
+        StateFixture f;auto& sim=f.simulation;
+        sim.setRainExperiment(80);sim.motion.setWindExperiment(32);
+        sim.water.snow.setExperiment(SnowExperiment::Blizzard);sim.water.setIceExperiment(IceExperiment::Freeze);
+        sim.flora.setYoung(true);sim.flora.setRate(86400);sim.advance(f.world,f.explorer.up(),4);
+        auto loaded=decodeState(encodeState(f.world,f.explorer,sim,f.session));auto& restored=loaded->simulation;
+        const auto water=restored.water.budget().storedWaterM3;
+        const auto days=restored.flora.days();
+        restored.resetExperiments();restored.resetExperiments();
+        require(restored.rainExperiment()==0 && !restored.motion.windExperiment(),"Natural rain and wind resume");
+        require(restored.water.iceExperiment()==IceExperiment::Natural && restored.water.snow.experiment()==SnowExperiment::Natural,"Snow and ice return to climate forcing");
+        require(!restored.flora.young() && restored.flora.rate()==1,"Natural plant ages and growth rate resume");
+        near(restored.flora.days(),days,0,"Accumulated growth is kept");
+        near(restored.water.budget().storedWaterM3,water,0,"Stored water is kept");
+    });
     test("state","Physical snapshot roundtrip preserves fields and continued evolution",[] {
         StateFixture f;f.simulation.setRainExperiment(8);f.simulation.motion.setWindExperiment(13);f.simulation.flora.advanceDays(f.world,1400);f.simulation.flora.setRate(500);
         f.simulation.advance(f.world,f.explorer.up(),7.35);f.session.seconds+=7.35;

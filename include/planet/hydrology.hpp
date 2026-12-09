@@ -128,6 +128,7 @@ public:
     void advance(const World& world,Vec3 observer,double modelSeconds);
     void setClock(double seconds);
     void setRainExperiment(double mmPerHour);
+    void resetExperiments();
     double rainExperiment() const { return experimentRain_; }
     GlobalWeather global;
     Weather weather;

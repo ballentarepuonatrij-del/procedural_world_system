@@ -1704,9 +1704,8 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
     } else if(explorer.onCaveRope() || nearLine()) {
         rect(22,120,292,111,panel,.90f);
         text(40,143,"KARST / VERTICAL SHAFT",mint);
-        text(40,166,explorer.onCaveRope() ? "CTRL descend / SPACE ascend" : "K attach to the shaft line",white);
+        text(40,166,explorer.onCaveRope() ? "LEFT ALT descend / SPACE ascend" : "K attach to the shaft line",white);
         text(40,189,explorer.onCaveRope() ? "K release the line" : "L headlamp",white);
-        text(40,215,"SHIFT + J another entrance",muted);
     } else if(explorer.underground()) {
         rect(22,120,292,111,panel,0.88f);
         text(40,143,"UNDERGROUND / KARST",mint);
@@ -1715,7 +1714,6 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
             const auto column=cave->passage(explorer.up());
             text(40,187,"CEILING "+fixed(column.ceiling-explorer.altitude(),1)+" m above eye",white);
         }
-        text(40,215,"SHIFT + J another entrance",muted);
     } else if(explorer.underwater()) {
         const auto liquid=liquidAt(world,&water,&simulation.motion,explorer.up());
         const double depth=std::max(0.0,liquid.level-explorer.altitude());
@@ -1724,13 +1722,11 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(40,143,"UNDERWATER / SWIMMING",mint);
         text(40,165,"DEPTH "+fixed(depth,1)+" m   "+fixed(pressure/100000,2)+" bar",white);
         text(40,187,"BOTTOM "+fixed(explorer.altitude()-liquid.bed,1)+" m below eye",white);
-        text(40,215,"SPACE up / CTRL dive / WASD swim",muted);
+        text(40,215,"SPACE up / LEFT ALT dive / WASD swim",muted);
     } else if(water.iceEnabled() && (localIce.cover>.001 || water.iceExperiment()!=IceExperiment::Natural)) {
         rect(22,120,292,111,panel,.88f);
         text(40,143,"ICE / "+std::string(iceExperimentName(water.iceExperiment())),mint);
         text(40,165,"LOCAL "+fixed(localIce.thickness*100,1)+" cm / "+(localIce.supports ? "SOLID" : "THIN / OPEN"),white);
-        text(40,187,"I freeze / thaw / local climate",white);
-        text(40,215,"SHIFT+I preview 24 h of heat exchange",muted);
     } else if(water.snow.enabled() && (water.snow.sample(explorer.up()).depth>.01 || water.snow.experiment()!=SnowExperiment::Natural)) {
         const auto pack=water.snow.sample(explorer.up());const auto a=water.snow.atmosphere(world,weather,explorer.up(),pack.bed);
         rect(22,120,292,111,panel,.88f);
@@ -1747,7 +1743,7 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(40,165,"WIND "+fixed(length(air.velocity))+" m/s  E "+fixed(air.wind.east)+" N "+fixed(air.wind.north),white);
         text(40,187,weather.cloudsEnabled() ? "RH "+fixed(air.humidity*100,0)+"%  CLOUD "+fixed(air.cloudWater,2)+" kg/m2" : "MOISTURE / CLOUDS DISABLED",white);
         text(40,215,synoptic.available ? "SLP "+fixed(synoptic.pressure/100,0)+" hPa  RAIN "+fixed(air.rainRate*3600,1)+" mm/h" :
-            (simulation.motion.windExperiment() ? "WATER WIND "+fixed(*simulation.motion.windExperiment(),0)+" m/s [EXPERIMENT]" : "V wind tracers: "+std::string(view.windTracers ? "ON" : "OFF")),muted);
+            (simulation.motion.windExperiment() ? "WATER WIND "+fixed(*simulation.motion.windExperiment(),0)+" m/s [EXPERIMENT]" : "WIND TRACERS: "+std::string(view.windTracers ? "ON" : "OFF")),muted);
     }
     const auto liquid=liquidAt(world,&water,&simulation.motion,explorer.up());
     const auto river=world.modules().enabled(Module::Rivers) ? world.waterNetwork()->sample(explorer.up()) : RiverSample{};
@@ -1773,8 +1769,7 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(40,280,waterLayer ? "REFERENCE CLIMATE / STEADY FLOW" : simulation.global.enabled() ? "GLOBAL +"+fixed(simulation.global.elapsed()/3600,2)+" h / 5 degree grid" : "GLOBAL WEATHER DISABLED",white);
         text(40,301,view.weatherLayer==WeatherLayer::Pressure ? "BLUE 940 -- RED 1040 hPa [SLP]" :
             (view.weatherLayer==WeatherLayer::Wind ? "BLUE 0 -- RED 70 m/s [10 m]" : waterLayer ? "CYAN: rivers / current direction" : "WHITE: column cloud / subgrid"),white);
-        text(40,323,waterLayer ? "F7 visit rivers / TAB surface" : "CYAN cyclone / ORANGE tropical",white);
-        text(40,346,"F3: weather / rivers / currents",muted);
+        text(40,323,waterLayer ? "TAB return to surface" : "CYAN cyclone / ORANGE tropical",white);
     } else if(view.faunaInfo) {
         rect(22,241,292,117,panel,.88f);
         auto deer=simulation.fauna.visible(explorer.up());
@@ -1785,7 +1780,6 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
             text(40,287,"HERD "+std::to_string(group)+" / "+std::string(deerActivityName(d.activity)),white);
             text(40,310,fixed(length(d.up-explorer.up())*world.config().radius,0)+" m away  "+fixed(d.speed,1)+" m/s",muted);
         } else text(40,289,"No deer in view range",muted);
-        text(40,344,"F11 visit herd / E next panel",muted);
     } else if(view.floraInfo) {
         rect(22,238,292,120,panel,.90f);
         text(40,259,"FLORA / nearest; "+std::to_string(plantSpeciesCount_)+" kinds",mint);
@@ -1795,21 +1789,17 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
             text(40,301,"AGE "+fixed(p.plant.ageDays/365.25,2)+" y  HEIGHT "+fixed(p.height,2)+" m",white);
             text(40,323,std::string(flowerPhaseName(p.flowers.phase))+" / "+std::to_string(floweringCount_)+" in bloom",white);
         } else text(40,284,"No visible plants nearby",muted);
-        text(40,346,"BIO +"+fixed(simulation.flora.days(),1)+"d  Y: "+(simulation.flora.rate()==1 ? "1x" : fixed(simulation.flora.rate()/86400,0)+"d/s"),muted);
+        text(40,346,"BIO +"+fixed(simulation.flora.days(),1)+"d  GROWTH "+(simulation.flora.rate()==1 ? "1x" : fixed(simulation.flora.rate()/86400,0)+"d/s"),muted);
     } else if(river.channel) {
         rect(22,238,292,120,panel,.90f);
         text(40,261,"RIVER / REFERENCE RUNOFF",mint);
         text(40,283,"WIDTH "+fixed(river.width,1)+" m  Q "+fixed(river.discharge,1)+" m3/s",white);
         text(40,305,"DEPTH "+fixed(river.depth,2)+" m  FLOW "+fixed(river.speed,2)+" m/s",white);
-        text(40,327,"F7 cycle river sizes / islands",white);
-        text(40,351,"U current tracers / E plants",muted);
     } else if(liquid.ocean) {
         rect(22,238,292,120,panel,0.90f);
         text(40,261,"OCEAN / WIND AND WAVES",mint);
         text(40,283,"HS "+fixed(simulation.motion.significantHeight(),2)+" m   FLOW "+fixed(length(liquid.current),3)+" m/s",white);
         text(40,305,"WIND10 "+fixed(length(simulation.motion.forcingWind()),1)+" m/s "+(simulation.motion.windExperiment() ? "[EXPERIMENT]" : "[ESTIMATE]"),white);
-        text(40,327,"N wind: natural / 8 / 16 / 32 m/s",white);
-        text(40,351,"U current tracers / ESC settings",muted);
     } else if(water.enabled() && water.sample(explorer.up()).available) {
         const auto ground=water.sample(explorer.up());
         rect(22,238,292,120,panel,0.90f);
@@ -1818,7 +1808,7 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(40,305,"SOIL "+fixed(ground.saturation*100,0)+"%  BED "+fixed(ground.bedChange*1000,2)+" mm",white);
         text(40,327,"RAIN "+fixed(weather.sample(explorer.up()).rainRate*3600+simulation.rainExperiment(),1)+" mm/h "+
             (simulation.rainExperiment()>0 ? "[EXPERIMENT]" : "[CLOUDS]"),white);
-        text(40,351,"B rain 0/30/80 | U "+std::string(view.waterTracers ? "ON" : "OFF"),muted);
+        text(40,351,"CURRENT TRACERS: "+std::string(view.waterTracers ? "ON" : "OFF"),muted);
     }
     rect(w-288,22,266,57,panel,0.9f);
     text(w-272,45,"DAY " + fixed(view.seconds/86400,2) + "  |  " + (view.paused ? "PAUSED" : fixed(view.timeScale,0)+"x"),white);
@@ -1848,18 +1838,18 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
     }
     text(w-272,398,"BASE SPHERE  /  ALWAYS ACTIVE",muted);
     rect(22,h-51,w-44,29,panel,0.9f);
-    text(35,h-31,view.globe ? "RMB drag: rotate   LMB: travel   TAB surface   ESC settings   CTRL+U interface" :
-        (view.captured ? "ESC release mouse" : "CLICK look / ESC settings") + std::string("   WASD  F fly  TAB globe  CTRL+U interface"),white);
+    text(35,h-31,view.globe ? "RMB drag: rotate   LMB: travel   TAB surface   ESC pause   ALT+Z interface" :
+        std::string(view.captured ? "MOUSE look" : "CLICK to look") + "   WASD move   F4 flight   TAB globe   ESC pause   ALT+Z interface",white);
     if(view.help) {
         rect(w-358,h-253,336,186,panel,0.9f);
         text(w-340,h-229,explorer.flying ? "FLIGHT / "+fixed(explorer.flightSpeed,0)+" m/s" : (explorer.swimming() ? "SWIM / 1.6 m/s + CURRENT" : "WALK / 2.5 m/s"),mint);
-        text(w-340,h-206,"SHIFT faster   SPACE jump / up",white);
-        text(w-340,h-185,"CTRL down      WHEEL flight speed",white);
-        text(w-340,h-164,"F5 save  F9 load  CTRL+S seed",white);
-        text(w-340,h-143,"SHIFT+T sky   F6 weather   HOME landing",white);
-        text(w-340,h-122,"F7 rivers  X forests   G geology",muted);
-        text(w-340,h-101,"J landforms   CTRL+J stones",muted);
-        text(w-340,h-80,"F4 lakes F10 coast F11 deer F12 snow",mint);
+        text(w-340,h-206,"LEFT SHIFT faster   SPACE jump / up",white);
+        text(w-340,h-185,"LEFT ALT dive / descend",white);
+        text(w-340,h-164,"F2 slower   F3 faster   F4 flight",white);
+        text(w-340,h-143,"F5 quick save   F9 quick load",white);
+        text(w-340,h-122,"L headlamp   K shaft line",white);
+        text(w-340,h-101,"TAB globe   ESC pause menu",muted);
+        text(w-340,h-80,"H hints   ALT+Z interface",mint);
     }
     if(!view.globe || geology) {
         const float cx=w/2,cy=h/2;

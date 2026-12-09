@@ -426,6 +426,14 @@ void Simulation::setRainExperiment(double rain) {
     if(!std::isfinite(rain) || rain<0 || rain>200) throw std::invalid_argument("Rain experiment must be in [0,200] mm/h");
     experimentRain_=rain;
 }
+void Simulation::resetExperiments() {
+    setRainExperiment(0);
+    motion.setWindExperiment(std::nullopt);
+    water.snow.setExperiment(SnowExperiment::Natural);
+    water.setIceExperiment(IceExperiment::Natural);
+    flora.setYoung(false);
+    flora.setRate(1);
+}
 void Simulation::advance(const World& world,Vec3 observer,double seconds) {
     const bool active=world.modules().enabled(Module::Wind) || world.modules().enabled(Module::Hydrology) || world.modules().enabled(Module::WaterMotion) || world.modules().enabled(Module::Snow) || world.modules().enabled(Module::Ice);
     if(!std::isfinite(seconds) || seconds<0 || seconds>(active ? 120 : 86400))

@@ -21,6 +21,7 @@ struct Options {
     Config config;
     Preferences preferences;
     std::filesystem::path settingsPath,saveDirectory;
+    unsigned menuSeedChanges=0;
     bool resumeExplicit=false,noResume=false,noAutosave=false,worldOptions=false;
     std::string settingsWarning;
     int frames=0;
@@ -59,6 +60,20 @@ struct Options {
     SurfaceStyle surfaceStyle=SurfaceStyle::Natural;
     std::filesystem::path capture, report;
 };
+void readUserSettings(Options& options) {
+    const auto saved=loadPreferences(options.settingsPath);options.preferences=saved.value;options.settingsWarning=saved.warning;
+    options.config.seed=saved.value.seed;options.volume=saved.value.volume/100.0;
+    options.surfaceStyle=saved.value.grid ? SurfaceStyle::Grid : SurfaceStyle::Natural;
+    options.sky=saved.value.sky;options.shadows=saved.value.shadows;
+    const auto& modules=saved.value.modules;
+    options.detail=modules.requested(Module::SurfaceDetail);options.wind=modules.requested(Module::Wind);
+    options.clouds=modules.requested(Module::Clouds);options.water=modules.requested(Module::Hydrology);
+    options.erosion=modules.requested(Module::Erosion);options.landforms=modules.requested(Module::Landforms);
+    options.caves=modules.requested(Module::Caves);options.waterMotion=modules.requested(Module::WaterMotion);
+    options.plantGrowth=modules.requested(Module::PlantGrowth);options.globalWeather=modules.requested(Module::GlobalWeather);
+    options.sound=modules.requested(Module::Sound);
+    options.ice=modules.requested(Module::Ice);options.rivers=modules.requested(Module::Rivers);options.inlandWaters=modules.requested(Module::InlandWaters);options.fauna=modules.requested(Module::Fauna);options.snow=modules.requested(Module::Snow);options.phenomenaEnabled=modules.requested(Module::Phenomena);
+}
 Options parseOptions() {
     int argc=0;
     LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);
@@ -70,18 +85,7 @@ Options parseOptions() {
             if(++i>=argc || std::wstring_view(argv[i]).empty()) throw std::invalid_argument("Missing settings path");
             options.settingsPath=argv[i];
         }
-        const auto saved=loadPreferences(options.settingsPath);options.preferences=saved.value;options.settingsWarning=saved.warning;
-        options.config.seed=saved.value.seed;options.volume=saved.value.volume/100.0;
-        options.surfaceStyle=saved.value.grid ? SurfaceStyle::Grid : SurfaceStyle::Natural;
-        options.sky=saved.value.sky;options.shadows=saved.value.shadows;
-        const auto& modules=saved.value.modules;
-        options.detail=modules.requested(Module::SurfaceDetail);options.wind=modules.requested(Module::Wind);
-        options.clouds=modules.requested(Module::Clouds);options.water=modules.requested(Module::Hydrology);
-        options.erosion=modules.requested(Module::Erosion);options.landforms=modules.requested(Module::Landforms);
-        options.caves=modules.requested(Module::Caves);options.waterMotion=modules.requested(Module::WaterMotion);
-        options.plantGrowth=modules.requested(Module::PlantGrowth);options.globalWeather=modules.requested(Module::GlobalWeather);
-        options.sound=modules.requested(Module::Sound);
-        options.ice=modules.requested(Module::Ice);options.rivers=modules.requested(Module::Rivers);options.inlandWaters=modules.requested(Module::InlandWaters);options.fauna=modules.requested(Module::Fauna);options.snow=modules.requested(Module::Snow);options.phenomenaEnabled=modules.requested(Module::Phenomena);
+        readUserSettings(options);
         for(int i=1;i<argc;++i) {
             const std::wstring arg=argv[i];
             constexpr std::array neutral{L"--settings",L"--save-dir",L"--resume",L"--no-resume",L"--no-autosave",L"--frames",L"--capture",L"--report",L"--paused",L"--audio-capture",L"--volume",L"--surface-style",L"--basic-materials",L"--basic-grass",L"--basic-foliage",L"--no-foliage-motion",L"--no-caustics",L"--no-sky",L"--no-shadows",L"--no-sound",L"--geology"};
@@ -286,14 +290,24 @@ World configuredWorld(const Options& options) {
     modules.set(Module::WaterMotion,options.waterMotion);modules.set(Module::PlantGrowth,options.plantGrowth);
     modules.set(Module::GlobalWeather,options.globalWeather);modules.set(Module::Sound,options.sound);modules.set(Module::Rivers,options.rivers);modules.set(Module::InlandWaters,options.inlandWaters);modules.set(Module::Fauna,options.fauna);modules.set(Module::Snow,options.snow);modules.set(Module::Phenomena,options.phenomenaEnabled);modules.set(Module::Ice,options.ice);return world;
 }
+template<class T,class Action>
+void addChoices(std::vector<ExperimentButton>& buttons,const wchar_t* group,
+                std::initializer_list<std::pair<const wchar_t*,T>> choices,Action perform) {
+    for(const auto& [label,value]:choices)
+        buttons.push_back({group,label,[perform,value]{perform(value);}});
+}
 class Application {
 public:
-    explicit Application(Options options) : options_(std::move(options)), world_(configuredWorld(options_)), explorer_(world_), simulation_(world_,explorer_.up(),view_.seconds,options_.waterWind,options_.globalHours) {
+    Application(Options options,std::unique_ptr<LoadedState> loaded,unsigned slot) :
+        options_(std::move(options)),world_(loaded ? std::move(loaded->world) : configuredWorld(options_)),
+        explorer_(loaded ? std::move(loaded->explorer) : Explorer(world_)),
+        simulation_(loaded ? std::move(loaded->simulation) : Simulation(world_,explorer_.up(),view_.seconds,options_.waterWind,options_.globalHours)) {
         view_.seconds+=simulation_.global.elapsed();view_.weatherLayer=options_.weatherLayer;view_.surfaceStyle=options_.surfaceStyle;
         view_.volume=options_.volume;view_.gamma=options_.preferences.gamma;view_.brightness=options_.preferences.brightness;
         view_.interfaceVisible=options_.preferences.interfaceVisible;
         view_.foliageEnabled=options_.foliage;view_.causticsEnabled=options_.caustics;view_.skyEnabled=options_.sky;view_.shadowsEnabled=options_.shadows;
         view_.paused=options_.paused; view_.windTracers=options_.windTracers; view_.headlamp=options_.headlamp;
+        if(loaded) {restoreSession(*loaded,slot);return;}
         simulation_.flora.setYoung(options_.youngFlora);simulation_.flora.setRate(options_.growthRate);
         if(options_.floraDay) simulation_.flora.setCalendarDay(*options_.floraDay);
         simulation_.flora.advanceDays(world_,options_.growDays);
@@ -344,7 +358,7 @@ public:
         if(options_.look) explorer_.look(radians((*options_.look)[0])-explorer_.heading(),radians((*options_.look)[1])-explorer_.pitch());
         view_.globeCamera.center(explorer_.up());
         simulation_.fauna.advance(world_,explorer_.up(),options_.faunaSeconds,explorer_.altitude(),!view_.globe && !explorer_.underground(),false);
-        if(!options_.noResume && (options_.resumeExplicit || (!options_.frames && !options_.worldOptions))) {
+        if(options_.resumeExplicit) {
             try {if(slotExists(autoSlot)) {loadGame(autoSlot);autoLoaded_=true;if(options_.paused)view_.paused=true;}}
             catch(const std::exception& error) {stateWarning_=error.what();autoSaveBlocked_=true;}
         }
@@ -357,12 +371,13 @@ public:
         if(dc_ && window_) ReleaseDC(window_,dc_);
         if(window_) DestroyWindow(window_);
     }
-    int run(HINSTANCE instance,int show) {
+    bool returningToMenu() const {return returnToMenu_;}
+    int run(HINSTANCE instance,int show,bool fromMenu) {
         WNDCLASSW wc{};
         wc.style=CS_OWNDC|CS_HREDRAW|CS_VREDRAW;
         wc.lpfnWndProc=procedure; wc.hInstance=instance;
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW); wc.lpszClassName=L"PlanetLabWindow";
-        if(!RegisterClassW(&wc)) throw std::runtime_error("Cannot register window class");
+        if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) throw std::runtime_error("Cannot register window class");
         MONITORINFO monitor{};monitor.cbSize=sizeof(MONITORINFO);
         if(!GetMonitorInfoW(MonitorFromPoint(POINT{0,0},MONITOR_DEFAULTTOPRIMARY),&monitor)) throw std::runtime_error("Cannot read monitor work area");
         const auto& work=monitor.rcWork;
@@ -389,6 +404,7 @@ public:
         if(!stateWarning_.empty() && !options_.frames) MessageBoxW(window_,L"Не удалось загрузить автосохранение и его резервную копию. Открыт исходный мир; повреждённый слот не будет перезаписан в этом сеансе. Можно загрузить другой слот или выбрать новый Seed.",L"PlanetLab — Автосохранение",MB_OK|MB_ICONWARNING);
         if(!options_.settingsWarning.empty() && options_.frames==0)
             MessageBoxW(window_,L"Не удалось прочитать настройки. Использованы стандартные значения. Исходный файл будет заменён только при нажатии ОК в настройках.",L"PlanetLab — Настройки",MB_OK|MB_ICONWARNING);
+        if(fromMenu && !view_.globe) captureMouse(true);
         using Clock=std::chrono::steady_clock;
         auto last=Clock::now();
         int frames=0;
@@ -416,7 +432,7 @@ public:
             const double dt=clamp(elapsed,0.0,0.1);
             view_.frameSeconds=dt;view_.realSeconds=std::max(0.,elapsed);
             view_.fps=mix(view_.fps,1/std::max(elapsed,0.001),0.04);
-            view_.timeScale=std::min(view_.timeScale,maximumTimeScale());
+            view_.timeScale=std::min(view_.timeScale,maximumTimeScale(world_.modules()));
             const double modelDt=view_.paused ? 0 : dt*view_.timeScale;
             view_.seconds+=modelDt;
             Input input;
@@ -424,8 +440,9 @@ public:
                 const auto down=[](int key) { return (GetAsyncKeyState(key)&0x8000)!=0; };
                 input.forward=static_cast<double>(down('W'))-static_cast<double>(down('S'));
                 input.right=static_cast<double>(down('D'))-static_cast<double>(down('A'));
-                input.vertical=static_cast<double>(down(VK_SPACE))-static_cast<double>(down(VK_CONTROL));
-                input.sprint=down(VK_SHIFT); input.jump=down(VK_SPACE);
+                if(!down(VK_LMENU)) altChord_=false;
+                input.vertical=static_cast<double>(down(VK_SPACE))-static_cast<double>(down(VK_LMENU) && !down('Z') && !altChord_);
+                input.sprint=down(VK_LSHIFT); input.jump=down(VK_SPACE);
             }
             const auto navigationStart=Clock::now();
             explorer_.update(world_,input,view_.globe ? 0 : dt,&simulation_.water,&simulation_.motion,&simulation_.flora,modelDt>0);
@@ -509,7 +526,7 @@ public:
                 << "\ncursor_captured=" << view_.captured << "\ninterface_visible=" << view_.interfaceVisible
                 << "\nglobe_latitude=" << degrees(latitude(view_.globeCamera.outward)) << "\nglobe_longitude=" << degrees(longitude(view_.globeCamera.outward))
                 << "\nsettings_opened=" << settingsOpened_ << "\nsettings_saved=" << settingsSaved_
-                << "\nteleport_requests=" << teleportRequests_ << "\nteleports_confirmed=" << teleportsConfirmed_ << "\nseed_changes=" << seedChanges_
+                << "\nteleport_requests=" << teleportRequests_ << "\nteleports_confirmed=" << teleportsConfirmed_ << "\nseed_changes=" << options_.menuSeedChanges
                 << "\nunderground=" << explorer_.underground() << "\nheadlamp=" << view_.headlamp
                 << "\nshaft_line=" << explorer_.onCaveRope() << "\ncave_triangles=" << renderer_->caveCount() << "\nlandform=" << landformName(world_.relief(explorer_.up()).type)
                 << "\nmaterial_backend=" << renderer_->materialBackend()
@@ -644,7 +661,7 @@ private:
         Preferences p;p.modules=world_.modules();p.grid=view_.surfaceStyle==SurfaceStyle::Grid;
         p.interfaceVisible=view_.interfaceVisible;p.volume=static_cast<unsigned>(std::lround(view_.volume*100));
         p.sky=view_.skyEnabled;p.shadows=view_.shadowsEnabled;p.gamma=view_.gamma;p.brightness=view_.brightness;
-        p.seed=world_.config().seed;return p;
+        p.seed=options_.preferences.seed;return p;
     }
     void endGlobeDrag() {
         globeDragging_=false;globeClick_.reset();
@@ -683,14 +700,17 @@ private:
         auto next=loadState(slotPath(options_.saveDirectory,slot));
         endGlobeDrag();captureMouse(false);
         world_=std::move(next->world);explorer_=std::move(next->explorer);simulation_=std::move(next->simulation);
-        const auto& state=next->session;view_.seconds=state.seconds;view_.timeScale=state.timeScale;view_.phenomenonEpoch=state.phenomenonEpoch;
+        restoreSession(*next,slot);
+    }
+    void restoreSession(const LoadedState& loaded,unsigned slot) {
+        const auto& state=loaded.session;view_.seconds=state.seconds;view_.timeScale=state.timeScale;view_.phenomenonEpoch=state.phenomenonEpoch;
         view_.paused=state.paused;view_.globe=state.globe;view_.help=state.help;view_.headlamp=state.headlamp;
         view_.windTracers=state.windTracers;view_.waterTracers=state.waterTracers;view_.floraInfo=state.floraInfo;view_.faunaInfo=state.faunaInfo;
         view_.weatherLayer=static_cast<WeatherLayer>(state.weatherLayer);view_.phenomenon=state.phenomenon;
         view_.globeCamera.outward=state.globeOutward;view_.globeCamera.up=state.globeUp;
         if(renderer_) renderer_->invalidate();
-        ++loads_;lastLoadSlot_=static_cast<int>(slot);resetFrameClock_=true;autoSaveBlocked_=false;recoveredSave_=next->recovered;
-        notice(next->recovered ? "LOADED PREVIOUS BACKUP" : "WORLD RESTORED");
+        ++loads_;lastLoadSlot_=static_cast<int>(slot);resetFrameClock_=true;autoSaveBlocked_=false;recoveredSave_=loaded.recovered;
+        notice(loaded.recovered ? "LOADED PREVIOUS BACKUP" : "WORLD RESTORED");
     }
     void autosave(bool quiet=false) {
         if(autoSaved_ || autoSaveBlocked_ || options_.noAutosave || (options_.frames && !options_.resumeExplicit))return;
@@ -700,55 +720,44 @@ private:
             if(!quiet && !options_.frames) MessageBoxW(window_,L"Не удалось записать автосохранение. Предыдущие сохранения оставлены на диске.",L"PlanetLab — Автосохранение",MB_OK|MB_ICONWARNING);
         }
     }
-    SlotInfo slotInfo(unsigned slot) const {
-        SlotInfo info;info.available=slotExists(slot);
-        if(const auto meta=readSaveMetadata(slotPath(options_.saveDirectory,slot))) {
-            FILETIME ft{};const auto ticks=meta->savedAt*10000000ULL+116444736000000000ULL;
-            ft.dwLowDateTime=static_cast<DWORD>(ticks);ft.dwHighDateTime=static_cast<DWORD>(ticks>>32);
-            SYSTEMTIME utc{},local{};FileTimeToSystemTime(&ft,&utc);SystemTimeToTzSpecificLocalTime(nullptr,&utc,&local);
-            wchar_t date[40]{};swprintf_s(date,L"%02u.%02u.%04u %02u:%02u",local.wDay,local.wMonth,local.wYear,local.wHour,local.wMinute);
-            info.description=std::wstring(date)+L"  Seed "+std::to_wstring(meta->seed);
-        } else info.description=info.available ? L"Файл повреждён или несовместим" : L"Пусто";
-        return info;
+    SettingsResult openSettings() {
+        ++settingsOpened_;const auto initial=currentPreferences();auto committed=initial;SettingsActions actions;
+        actions.preview=[&](const Preferences& next) {
+            applyDisplay(next);
+            const auto eyeWater=liquidAt(world_,&simulation_.water,&simulation_.motion,explorer_.up());
+            renderer_->draw(world_,explorer_,simulation_,view_,eyeWater);SwapBuffers(dc_);
+        };
+        actions.commit=[&](const Preferences& next,double rate) {
+            savePreferences(options_.settingsPath,next);committed=next;world_.modules()=next.modules;applyDisplay(next);
+            simulation_.advance(world_,explorer_.up(),0);
+            view_.timeScale=std::min(rate,maximumTimeScale(next.modules));
+            renderer_->invalidate();++settingsSaved_;
+        };
+        actions.slot=[&](unsigned slot){return describeSlot(options_.saveDirectory,slot);};
+        actions.save=[&](unsigned slot){saveGame(slot);};
+        actions.load=[&](unsigned slot){loadGame(slot);applyDisplay(committed);};
+        actions.experiments=experiments();actions.resetExperiments=[this]{resetExperiments();};
+        actions.maximumTimeScale=[this](const Modules& modules){return maximumTimeScale(modules);};
+        actions.timeScale=view_.timeScale;
+        const auto result=settingsDialog(window_,initial,actions);
+        if(result==SettingsResult::Cancelled) applyDisplay(committed);
+        return result;
     }
-    void openSettings() {
+    void openPause() {
+        const bool recapture=view_.captured;
         modalAction([&] {
-            ++settingsOpened_;const auto initial=currentPreferences();SettingsActions actions;
-            actions.preview=[&](const Preferences& next) {
-                applyDisplay(next);
-                const auto eyeWater=liquidAt(world_,&simulation_.water,&simulation_.motion,explorer_.up());
-                renderer_->draw(world_,explorer_,simulation_,view_,eyeWater);SwapBuffers(dc_);
-            };
-            actions.commit=[&](const Preferences& next) {
-                savePreferences(options_.settingsPath,next);world_.modules()=next.modules;applyDisplay(next);
-                simulation_.advance(world_,explorer_.up(),0);
-                explorer_.update(world_,{},.001,&simulation_.water,&simulation_.motion,&simulation_.flora);
-                renderer_->invalidate();++settingsSaved_;
-            };
-            actions.slot=[&](unsigned slot){return slotInfo(slot);};
-            actions.save=[&](unsigned slot){saveGame(slot);};
-            actions.load=[&](unsigned slot){loadGame(slot);applyDisplay(initial);};
-            const auto result=settingsDialog(window_,initial,actions);
-            if(result==SettingsResult::Cancelled) applyDisplay(initial);
+            for(;;) {
+                switch(pauseMenu(window_)) {
+                case PauseChoice::Resume:return;
+                case PauseChoice::Main:returnToMenu_=true;running_=false;return;
+                case PauseChoice::Settings:
+                    const auto result=openSettings();
+                    if(result==SettingsResult::Loaded || result==SettingsResult::Experiment) return;
+                    break;
+                }
+            }
         });
-    }
-    void openSeed() {
-        modalAction([&] {
-            seedDialog(window_,world_.config().seed,[&](std::uint64_t seed) {
-                auto preferences=currentPreferences();preferences.seed=seed;
-                if(seed==world_.config().seed) {savePreferences(options_.settingsPath,preferences);return;}
-                // Prepare the new world before replacing either live state or saved settings.
-                auto config=world_.config();config.seed=seed;World nextWorld(config);nextWorld.modules()=world_.modules();
-                Explorer nextExplorer(nextWorld);
-                Simulation nextSimulation(nextWorld,nextExplorer.up(),view_.seconds,simulation_.motion.windExperiment());
-                nextSimulation.setRainExperiment(simulation_.rainExperiment());
-                nextSimulation.flora.setRate(simulation_.flora.rate());nextSimulation.flora.setYoung(simulation_.flora.young());
-                savePreferences(options_.settingsPath,preferences);
-                world_=std::move(nextWorld);explorer_=std::move(nextExplorer);simulation_=std::move(nextSimulation);
-                explorer_.teleport(world_,explorer_.up(),&simulation_.water);orientLanding();noon();
-                view_.globeCamera.center(explorer_.up());renderer_->invalidate();++seedChanges_;autoSaveBlocked_=false;
-            });
-        });
+        if(running_ && recapture && !view_.globe) captureMouse(true);
     }
     void globeTravel(int x,int y) {
         if(globeHudHit(view_,x,y)) return;
@@ -824,10 +833,8 @@ private:
         simulation_.fauna.advance(world_,observation,0,explorer_.altitude(),true,false);
     }
     void visitMeadow() {
-        if(!world_.modules().enabled(Module::Biomes) || !world_.modules().enabled(Module::SurfaceDetail)) {
-            if(!window_) throw std::runtime_error("Enable Biomes and Surface detail to visit a meadow");
-            MessageBoxW(window_,L"Включите «Биомы» и «Детали поверхности» в настройках.",L"PlanetLab — Луг",MB_OK|MB_ICONINFORMATION);return;
-        }
+        if(!world_.modules().enabled(Module::Biomes) || !world_.modules().enabled(Module::SurfaceDetail))
+            throw std::runtime_error("Для посещения луга включите модули «Биомы» и «Детали поверхности».");
         const auto place=findMeadow(world_);explorer_.teleport(world_,place.position);simulation_.advance(world_,place.position,0);
         explorer_.teleport(world_,place.position,&simulation_.water);const auto look=normalized(place.lookToward-place.position);
         explorer_.look(std::atan2(dot(look,east(place.position)),dot(look,north(place.position))),radians(-31));
@@ -860,15 +867,12 @@ private:
         view_.globe=false;noon();if(renderer_) renderer_->invalidate();
     }
     void visitRiver(RiverKind kind,bool inWater=false) {
-        if(!world_.modules().enabled(Module::Rivers)) {
-            if(!window_) throw std::runtime_error("Enable Rivers to visit a river");
-            MessageBoxW(window_,L"Включите модуль «Реки» и «Рельеф» в настройках.",L"PlanetLab — Реки",MB_OK|MB_ICONINFORMATION);return;
-        }
+        if(!world_.modules().enabled(Module::Rivers))
+            throw std::runtime_error("Для посещения реки включите модули «Реки» и «Рельеф».");
         RiverSite place;
         try {place=world_.waterNetwork()->find(kind,explorer_.up());}
         catch(const std::runtime_error&) {
-            if(!window_) throw;
-            MessageBoxW(window_,L"Для этого типа реки подходящий берег не найден. Клавиша F7 выбирает следующий тип.",L"PlanetLab — Реки",MB_OK|MB_ICONINFORMATION);return;
+            throw std::runtime_error("В этой области подходящий берег не найден. Выберите другой тип реки.");
         }
         const auto p=inWater ? place.center : place.bank;
         explorer_.teleport(world_,p);simulation_.advance(world_,p,0);explorer_.teleport(world_,p,&simulation_.water);
@@ -879,12 +883,12 @@ private:
         explorer_.look(std::atan2(dot(look,east(p)),dot(look,north(p))),pitch);
         view_.globe=false;view_.floraInfo=false;noon();if(renderer_) renderer_->invalidate();
     }
-    double maximumTimeScale() const {
+    double maximumTimeScale(const Modules& modules) const {
         if(explorer_.swimming()) return 1;
-        if(world_.modules().enabled(Module::Fauna) || world_.modules().enabled(Module::Snow)) return 120;
-        if(world_.modules().enabled(Module::WaterMotion) || world_.modules().enabled(Module::Ice)) return 120;
-        if(world_.modules().enabled(Module::Hydrology)) return Hydrology::maximumTimeScale;
-        return world_.modules().enabled(Module::Wind) ? Weather::maximumTimeScale : 86400.0;
+        if(modules.enabled(Module::Fauna) || modules.enabled(Module::Snow)) return 120;
+        if(modules.enabled(Module::WaterMotion) || modules.enabled(Module::Ice)) return 120;
+        if(modules.enabled(Module::Hydrology)) return Hydrology::maximumTimeScale;
+        return modules.enabled(Module::Wind) ? Weather::maximumTimeScale : 86400.0;
     }
     void visitCoast(bool offshore=false) {
         const auto place=world_.findCoast(); const auto p=offshore ? place.lookToward : place.position;
@@ -894,7 +898,7 @@ private:
         view_.globe=false; noon(); if(renderer_) renderer_->invalidate();
     }
     void visitLandmark(Landform type,bool submerged=false,std::optional<CaveEntrance> entrance={}) {
-        if(entrance && !world_.modules().enabled(Module::Caves)) {notice("Enable landforms and caves to visit an entrance");return;}
+        if(entrance && !world_.modules().enabled(Module::Caves)) throw std::runtime_error("Для посещения входа включите модули «Формы рельефа» и «Пещеры».");
         auto site=entrance ? world_.caveSite(explorer_.up()) : std::optional<CaveSite>{};
         Landmark place;
         if(site && site->karst) place={site->directionAt(0,-95),site->directionAt(0,40),Landform::Karst};
@@ -915,7 +919,6 @@ private:
                 place.position=site->directionAt(lip.x,lip.z);
                 place.lookToward=site->directionAt(shaft.x,shaft.z);cavePitch=-25;
             }
-            nextEntrance_=static_cast<CaveEntrance>((static_cast<unsigned>(entry)+1)%3);
         }
         if(submerged && inlandLandform(type)) {
             if(const auto patch=world_.landscape()->patch(place.position)) place.position=patch->anchor;
@@ -948,7 +951,6 @@ private:
     void setSkyScene(SkyScene scene) {
         view_.seconds=skySceneTime(world_.config(),explorer_.up(),view_.seconds,scene);
         simulation_.setClock(view_.seconds);
-        skySceneIndex_=static_cast<unsigned>(scene);
         if(renderer_) renderer_->clockChanged();
     }
     void noon() {
@@ -975,130 +977,116 @@ private:
             ShowCursor(FALSE);
         } else { if(GetCapture()==window_) ReleaseCapture(); ClipCursor(nullptr); ShowCursor(TRUE); }
     }
-    void key(WPARAM key) {
-        if((GetKeyState(VK_CONTROL)&0x8000)!=0) {
-            if(key=='U') view_.interfaceVisible=!view_.interfaceVisible;
-            else if(key=='S') openSeed();
-            else if(key=='J') modalAction([&] {
-                constexpr std::array tour{StoneVisit::Pile,StoneVisit::Moss,StoneVisit::Dry};
-                visitStones(tour[stoneIndex_++%tour.size()]);
-            });
-            return;
-        }
-        if(key==VK_ESCAPE) {
-            if(view_.captured) captureMouse(false);
-            else openSettings();
-        }
-        else if(key=='F') {
-            if(explorer_.onCaveRope()) explorer_.toggleCaveRope(world_);
-            explorer_.flying=!explorer_.flying;
-        }
-        else if(key==VK_TAB) {
-            endGlobeDrag();captureMouse(false);view_.globe=!view_.globe;
-            if(view_.globe) view_.globeCamera.center(explorer_.up());
-        }
-        else if(key==VK_F5) {
-            try {saveGame(quickSlot);} catch(const std::exception& error) {modalAction([&]{throw std::runtime_error(error.what());});}
-        }
-        else if(key==VK_F9) modalAction([&]{
-            if(!slotExists(quickSlot)) MessageBoxW(window_,L"Быстрый слот пока пуст. Нажмите F5, чтобы сохранить состояние мира.",L"PlanetLab — Быстрая загрузка",MB_OK|MB_ICONINFORMATION);
-            else loadGame(quickSlot);
-        });
-        else if(key=='H') view_.help=!view_.help;
-        else if(key=='V') view_.windTracers=!view_.windTracers;
-        else if(key=='U') view_.waterTracers=!view_.waterTracers;
-        else if(key=='L') view_.headlamp=!view_.headlamp;
-        else if(key=='E') {if(view_.faunaInfo) {view_.faunaInfo=false;view_.floraInfo=true;} else if(view_.floraInfo) view_.floraInfo=false;else view_.faunaInfo=true;}
-        else if(key=='G') {
-            if(view_.weatherLayer==WeatherLayer::Geology) view_.weatherLayer=previousMapLayer_;
-            else {previousMapLayer_=view_.weatherLayer;view_.weatherLayer=WeatherLayer::Geology;}
-        }
-        else if(key==VK_F3) {
-            if(view_.weatherLayer!=WeatherLayer::Geology) previousMapLayer_=view_.weatherLayer;
-            view_.weatherLayer=static_cast<WeatherLayer>((static_cast<unsigned>(view_.weatherLayer)+1)%static_cast<unsigned>(WeatherLayer::Count));
-        }
-        else if(key==VK_F6) modalAction([&] {
-            constexpr std::array tour{Phenomenon::Rainbow,Phenomenon::Halo,Phenomenon::Pillar,Phenomenon::Aurora,Phenomenon::DistantLightning,Phenomenon::Fog,Phenomenon::Dust,Phenomenon::Natural};
-            visitPhenomenon(tour[phenomenonIndex_++%tour.size()]);
-        });
-        else if(key==VK_F7) {constexpr std::array tour{RiverKind::Great,RiverKind::Island,RiverKind::Major,RiverKind::River,RiverKind::Small,RiverKind::Stream};visitRiver(tour[riverIndex_++%tour.size()]);}
-        else if(key==VK_F8) visitMeadow();
-        else if(key==VK_F11) modalAction([&] {visitDeer();});
-        else if(key==VK_F12) modalAction([&] {
-            constexpr std::array<SnowExperiment,6> tour{SnowExperiment::Fine,SnowExperiment::Large,SnowExperiment::Blizzard,SnowExperiment::Drifting,SnowExperiment::Thaw,SnowExperiment::Natural};
-            visitSnow(tour[snowIndex_++%tour.size()]);
-        });
-        else if(key==VK_F4) {
-            modalAction([&] {constexpr std::array tour{Landform::Wetland,Landform::Lake,Landform::Pond};visitLandmark(tour[inlandIndex_++%tour.size()]);});
-        } else if(key==VK_F10) {
-            modalAction([&] {constexpr std::array tour{Landform::Bay,Landform::Spit,Landform::Cliff,Landform::Grotto};visitLandmark(tour[coastIndex_++%tour.size()]);});
-        }
-        else if(key==VK_F2) {
-            constexpr std::array<StormKind,3> tour{StormKind::Hurricane,StormKind::Cyclone,StormKind::Thunderstorm};
-            for(unsigned i=0;i<tour.size();++i) if(visitStorm(tour[stormIndex_++%tour.size()])) break;
-        }
-        else if(key=='I') modalAction([&] {
-            if(!world_.modules().enabled(Module::Ice)) throw std::runtime_error("Enable Ice and Climate in Settings to run an ice experiment");
-            if((GetKeyState(VK_SHIFT)&0x8000)!=0) {
-                simulation_.water.previewIce(world_,simulation_.weather,86400);
-                view_.notice="ICE: 24 h thermal preview (weather and flow held fixed)";
-            } else {
-                const auto previous=simulation_.water.iceExperiment();
-                if(previous==IceExperiment::Natural) {
+    void resetExperiments() {
+        simulation_.resetExperiments();
+        view_.phenomenon=Phenomenon::Natural;view_.phenomenonEpoch=0;
+        view_.windTracers=false;view_.waterTracers=false;view_.faunaInfo=false;view_.floraInfo=false;
+        view_.weatherLayer=WeatherLayer::Clouds;view_.timeScale=1;view_.paused=false;
+        simulation_.advance(world_,explorer_.up(),0);renderer_->invalidate();
+        notice("Natural conditions restored");
+    }
+    std::vector<ExperimentButton> experiments() {
+        std::vector<ExperimentButton> items;
+        items.push_back({L"Время и освещение",view_.paused ? L"Запустить часы мира" : L"Остановить часы мира",[this]{view_.paused=!view_.paused;}});
+        items.push_back({L"Время и освещение",L"Местный полдень",[this]{noon();}});
+        addChoices<SkyScene>(items,L"Время и освещение",{{L"День",SkyScene::Day},{L"Сумерки",SkyScene::Dusk},
+            {L"Лунная ночь",SkyScene::Moonlit},{L"Безлунная ночь",SkyScene::Moonless}},[this](auto scene){setSkyScene(scene);});
+        addChoices<Phenomenon>(items,L"Атмосферные явления",{{L"Радуга",Phenomenon::Rainbow},{L"Гало",Phenomenon::Halo},
+            {L"Световой столб",Phenomenon::Pillar},{L"Полярное сияние",Phenomenon::Aurora},{L"Дальние молнии",Phenomenon::DistantLightning},
+            {L"Туман",Phenomenon::Fog},{L"Пыль",Phenomenon::Dust},{L"Естественные явления",Phenomenon::Natural}},[this](auto p){visitPhenomenon(p);});
+        addChoices<StormKind>(items,L"Штормы и дождь",{{L"Тропический циклон",StormKind::Hurricane},{L"Внетропический циклон",StormKind::Cyclone},
+            {L"Гроза",StormKind::Thunderstorm}},[this](auto storm){if(!visitStorm(storm)) throw std::runtime_error("No active storm of this kind on the planet");});
+        addChoices<double>(items,L"Штормы и дождь",{{L"Дождь 30 мм/ч",30},{L"Ливень 80 мм/ч",80},{L"Естественные осадки",0}},
+            [this](double rain){simulation_.setRainExperiment(rain);});
+        addChoices<double>(items,L"Ветер и течения",{{L"Ветер 8 м/с",8},{L"Ветер 16 м/с",16},{L"Ветер 32 м/с",32}},
+            [this](double wind){simulation_.motion.setWindExperiment(wind);});
+        items.push_back({L"Ветер и течения",L"Естественный ветер",[this]{simulation_.motion.setWindExperiment(std::nullopt);}});
+        items.push_back({L"Ветер и течения",view_.windTracers ? L"Скрыть частицы ветра" : L"Показать частицы ветра",[this]{view_.windTracers=!view_.windTracers;}});
+        items.push_back({L"Ветер и течения",view_.waterTracers ? L"Скрыть маркеры течений" : L"Показать маркеры течений",[this]{view_.waterTracers=!view_.waterTracers;}});
+        addChoices<SnowExperiment>(items,L"Снег и лёд",{{L"Мелкий снег",SnowExperiment::Fine},{L"Крупный снег",SnowExperiment::Large},
+            {L"Метель",SnowExperiment::Blizzard},{L"Позёмка",SnowExperiment::Drifting},{L"Оттепель",SnowExperiment::Thaw}},
+            [this](auto mode){visitSnow(mode);});
+        items.push_back({L"Снег и лёд",L"Естественный снег",[this]{simulation_.water.snow.setExperiment(SnowExperiment::Natural);}});
+        addChoices<IceExperiment>(items,L"Снег и лёд",{{L"Замерзание воды",IceExperiment::Freeze},{L"Таяние льда",IceExperiment::Thaw},
+            {L"Естественное оледенение",IceExperiment::Natural}},[this](auto mode) {
+                if(!world_.modules().enabled(Module::Ice)) throw std::runtime_error("Enable Ice and Climate in Settings");
+                if(mode!=IceExperiment::Natural && simulation_.water.iceExperiment()==IceExperiment::Natural) {
                     const auto& cells=simulation_.water.grid().cells;
                     if(std::none_of(cells.begin(),cells.end(),[](const auto& c){return c.sea || c.reservoir || c.water>.01;})) visitLandmark(Landform::Pond);
                 }
-                const auto next=static_cast<IceExperiment>((static_cast<unsigned>(previous)+1)%3);
-                simulation_.water.setIceExperiment(next);
-                view_.notice=std::string("ICE: ")+std::string(iceExperimentName(next))+" / Shift+I: 24 h thermal preview";
-            }
-            renderer_->invalidate();
-        });
-        else if(key=='Y') simulation_.flora.setRate(simulation_.flora.rate()<86400 ? 86400 : (simulation_.flora.rate()<2592000 ? 2592000 : 1));
-        else if(key=='Z') {
-            const double rate=simulation_.flora.rate(),calendar=simulation_.flora.calendarDay();simulation_.flora=Flora{};
-            simulation_.flora.setYoung(true);simulation_.flora.setRate(rate);simulation_.flora.setCalendarDay(calendar);renderer_->invalidate();
+                simulation_.water.setIceExperiment(mode);renderer_->invalidate();
+            });
+        items.push_back({L"Снег и лёд",L"Теплообмен льда за сутки",[this]{
+            if(!world_.modules().enabled(Module::Ice)) throw std::runtime_error("Enable Ice and Climate in Settings");
+            simulation_.water.previewIce(world_,simulation_.weather,86400);renderer_->invalidate();
+        }});
+        addChoices<RiverKind>(items,L"Речные долины",{{L"Ручей",RiverKind::Stream},{L"Малая река",RiverKind::Small},{L"Средняя река",RiverKind::River},
+            {L"Крупная река",RiverKind::Major},{L"Полноводная река",RiverKind::Great},{L"Речной остров",RiverKind::Island}},[this](auto kind){visitRiver(kind);});
+        addChoices<Landform>(items,L"Берега и водоёмы",{{L"Болото",Landform::Wetland},{L"Пруд",Landform::Pond},{L"Озеро",Landform::Lake},
+            {L"Залив",Landform::Bay},{L"Коса",Landform::Spit},{L"Береговой обрыв",Landform::Cliff},{L"Морской грот",Landform::Grotto}},[this](auto type){visitLandmark(type);});
+        items.push_back({L"Берега и водоёмы",L"Океанский берег",[this]{visitCoast();}});
+        addChoices<Landform>(items,L"Рельеф и пещеры",{{L"Горы",Landform::Mountains},{L"Горная долина",Landform::MountainValley},
+            {L"Каньон",Landform::Canyon},{L"Ущелье",Landform::Gorge}},[this](auto kind){visitLandmark(kind);});
+        addChoices<CaveEntrance>(items,L"Рельеф и пещеры",{{L"Пещера в склоне",CaveEntrance::Hillside},{L"Карстовая воронка",CaveEntrance::Doline},
+            {L"Вертикальный колодец",CaveEntrance::Shaft}},[this](auto entrance){visitLandmark(Landform::Karst,false,entrance);});
+        items.push_back({L"Рельеф и пещеры",L"Посадка на сушу",[this]{
+            explorer_.flying=false;explorer_.teleport(world_,world_.findLand());simulation_.advance(world_,explorer_.up(),0);
+            explorer_.teleport(world_,explorer_.up(),&simulation_.water);orientLanding();view_.globe=false;renderer_->invalidate();
+        }});
+        addChoices<StoneVisit>(items,L"Камни",{{L"Каменная россыпь",StoneVisit::Pile},{L"Валун со мхом",StoneVisit::Moss},{L"Сухой валун",StoneVisit::Dry}},
+            [this](auto kind){visitStones(kind);});
+        addChoices<Biome>(items,L"Леса и животные",{{L"Влажный умеренный лес",Biome::TemperateRainforest},{L"Джунгли",Biome::Rainforest},
+            {L"Тайга",Biome::BorealForest},{L"Смешанный лес",Biome::Forest}},[this](auto kind){visitForest(kind);});
+        items.push_back({L"Леса и животные",L"Луг",[this]{visitMeadow();}});
+        items.push_back({L"Леса и животные",L"Роща",[this]{visitGrove();}});
+        items.push_back({L"Леса и животные",L"Стадо оленей",[this]{visitDeer();}});
+        addChoices<double>(items,L"Рост и наблюдения",{{L"Естественный рост",1},{L"Рост за день в секунду",86400},{L"Рост за 30 дней в секунду",2592000}},
+            [this](double rate){simulation_.flora.setRate(rate);});
+        items.push_back({L"Рост и наблюдения",L"Молодые растения",[this]{
+            const double rate=simulation_.flora.rate(),day=simulation_.flora.calendarDay();simulation_.flora=Flora{};
+            simulation_.flora.setYoung(true);simulation_.flora.setRate(rate);simulation_.flora.setCalendarDay(day);renderer_->invalidate();
+        }});
+        items.push_back({L"Рост и наблюдения",L"Сведения о растениях",[this]{view_.floraInfo=true;view_.faunaInfo=false;}});
+        items.push_back({L"Рост и наблюдения",L"Сведения о животных",[this]{view_.floraInfo=false;view_.faunaInfo=true;}});
+        items.push_back({L"Рост и наблюдения",L"Убрать сведения о видах",[this]{view_.floraInfo=false;view_.faunaInfo=false;}});
+        addChoices<WeatherLayer>(items,L"Карты и геология",{{L"Облака",WeatherLayer::Clouds},{L"Давление",WeatherLayer::Pressure},{L"Ветер",WeatherLayer::Wind},
+            {L"Реки",WeatherLayer::Rivers},{L"Течения",WeatherLayer::Currents},{L"Геологическая карта и разрез",WeatherLayer::Geology},{L"Убрать слой карты",WeatherLayer::Off}},
+            [this](auto layer){view_.weatherLayer=layer;});
+        return items;
+    }
+
+    void key(WPARAM key) {
+        if(key==VK_ESCAPE) {openPause();return;}
+        if(GetKeyState(VK_CONTROL)&0x8000) return;
+        switch(key) {
+        case VK_F4:
+            if(explorer_.onCaveRope()) explorer_.toggleCaveRope(world_);
+            explorer_.flying=!explorer_.flying;break;
+        case VK_F2:case VK_F3:
+            explorer_.flightSpeed=clamp(explorer_.flightSpeed*(key==VK_F3 ? 1.5 : 1./1.5),5.,20000.);break;
+        case VK_TAB:
+            endGlobeDrag();captureMouse(false);view_.globe=!view_.globe;
+            if(view_.globe) view_.globeCamera.center(explorer_.up());
+            else captureMouse(true);
+            break;
+        case VK_F5:
+            try {saveGame(quickSlot);} catch(const std::exception& error) {modalAction([&]{throw std::runtime_error(error.what());});}
+            break;
+        case VK_F9: {
+            const bool recapture=view_.captured;
+            modalAction([&]{
+                if(slotExists(quickSlot)) loadGame(quickSlot);
+                else MessageBoxW(window_,L"Быстрый слот пока пуст. Нажмите F5, чтобы сохранить игру.",L"PlanetLab — Быстрая загрузка",MB_OK|MB_ICONINFORMATION);
+            });
+            if(recapture && !view_.globe) captureMouse(true);
+            break;
         }
-        else if(key=='O') visitCoast();
-        else if(key=='X') modalAction([&] {
-            constexpr std::array tour{Biome::TemperateRainforest,Biome::Rainforest,Biome::BorealForest,Biome::Forest};
-            visitForest(tour[forestIndex_++%tour.size()]);
-        });
-        else if(key=='N') {
-            const auto wind=simulation_.motion.windExperiment();
-            std::optional<double> next;
-            if(!wind) next=8;
-            else if(*wind<12) next=16;
-            else if(*wind<24) next=32;
-            simulation_.motion.setWindExperiment(next);
+        case 'H':view_.help=!view_.help;break;
+        case 'L':view_.headlamp=!view_.headlamp;break;
+        case 'K':
+            if(!view_.globe && explorer_.toggleCaveRope(world_)) notice(explorer_.onCaveRope() ? "SHAFT LINE  /  LEFT ALT down   SPACE up   K release" : "Shaft line released");
+            break;
         }
-        else if(key=='K' && !view_.globe) {
-            if(explorer_.toggleCaveRope(world_)) notice(explorer_.onCaveRope() ? "SHAFT LINE  /  CTRL down   SPACE up   K release" : "Shaft line released");
-            else notice("Reach the shaft lip or the foot of the line on foot");
-        }
-        else if(key=='J' && (GetKeyState(VK_SHIFT)&0x8000)!=0) {
-            const auto entry=nextEntrance_;
-            visitLandmark(Landform::Karst,false,entry);
-            constexpr std::array names{"Hillside entrance","Doline / descending gallery","Open shaft  /  K attach line"};
-            if(const auto site=world_.caveSite(explorer_.up());site && site->karst) notice(names[static_cast<unsigned>(entry)]);
-            else notice("Enable landforms and caves to visit a karst entrance");
-        }
-        else if(key=='J') {
-            constexpr std::array<Landform,5> tour{Landform::Karst,Landform::Canyon,Landform::Mountains,Landform::MountainValley,Landform::Gorge};
-            visitLandmark(tour[landmarkIndex_++%tour.size()]);
-        }
-        else if(key=='B') simulation_.setRainExperiment(simulation_.rainExperiment()<1 ? 30 : (simulation_.rainExperiment()<60 ? 80 : 0));
-        else if(key=='P') view_.paused=!view_.paused;
-        else if(key=='T') {
-            if((GetKeyState(VK_SHIFT)&0x8000)!=0) {
-                constexpr std::array scenes{SkyScene::Dusk,SkyScene::Moonlit,SkyScene::Moonless,SkyScene::Day};
-                constexpr std::array labels{"DUSK","MOONLIT NIGHT","MOONLESS NIGHT","DAYLIGHT"};
-                const auto index=skySceneIndex_;setSkyScene(scenes[index]);notice(labels[index]);
-            } else {noon();skySceneIndex_=0;}
-        }
-        else if(key==VK_OEM_PLUS || key==VK_ADD) view_.timeScale=std::min(maximumTimeScale(),view_.timeScale*2);
-        else if(key==VK_OEM_MINUS || key==VK_SUBTRACT) view_.timeScale=std::max(1.0,view_.timeScale/2);
-        else if(key==VK_HOME) { explorer_.teleport(world_,world_.findLand()); simulation_.advance(world_,explorer_.up(),0); explorer_.teleport(world_,explorer_.up(),&simulation_.water); orientLanding(); }
     }
     static LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam) {
         Application* app=reinterpret_cast<Application*>(GetWindowLongPtrW(window,GWLP_USERDATA));
@@ -1156,14 +1144,20 @@ private:
                 if(!(lParam&(1LL<<30)) && app->renderer_) app->key(wParam);
                 return 0;
             case WM_SYSKEYDOWN:
-                if(wParam==VK_F10 && !(lParam&(1LL<<29))) {
-                    if(!(lParam&(1LL<<30)) && app->renderer_) app->key(wParam);
+                if(wParam=='Z' && (lParam&(1LL<<29))) {
+                    app->altChord_=true;
+                    if(!(lParam&(1LL<<30))) app->view_.interfaceVisible=!app->view_.interfaceVisible;
                     return 0;
                 }
                 return DefWindowProcW(window,message,wParam,lParam);
-            case WM_MOUSEWHEEL:
-                app->explorer_.flightSpeed=clamp(app->explorer_.flightSpeed*std::pow(1.5,GET_WHEEL_DELTA_WPARAM(wParam)/120.0),5.0,20000.0);
-                return 0;
+            case WM_SYSKEYUP:
+                if(wParam==VK_MENU) {app->altChord_=false;return 0;}
+                return DefWindowProcW(window,message,wParam,lParam);
+            case WM_SYSCHAR:return 0;
+            case WM_SYSCOMMAND:
+                if((wParam&0xfff0)==SC_KEYMENU) return 0;
+                return DefWindowProcW(window,message,wParam,lParam);
+            case WM_MOUSEWHEEL:return 0;
             case WM_INPUT: {
                 if(app->view_.captured && !app->view_.globe) {
                     RAWINPUT input{}; UINT size=sizeof(input);
@@ -1175,9 +1169,7 @@ private:
             default: return DefWindowProcW(window,message,wParam,lParam);
         }
     }
-    unsigned skySceneIndex_=0;
     Options options_;
-    WeatherLayer previousMapLayer_=WeatherLayer::Clouds;
     World world_;
     Explorer explorer_;
     ViewState view_;
@@ -1193,17 +1185,12 @@ private:
     std::string stateWarning_;
     bool autoLoaded_=false,autoSaved_=false,autoSaveBlocked_=false,recoveredSave_=false;
     unsigned saves_=0,loads_=0;int lastSaveSlot_=-1,lastLoadSlot_=-1;
-    bool running_=true;
+    bool running_=true,returnToMenu_=false,altChord_=false;
     bool focused_=true;
     bool resetFrameClock_=false,globeDragging_=false;
     POINT globeMouse_{};
     std::optional<POINT> globeClick_;
-    unsigned inlandIndex_=0,coastIndex_=0;
-    unsigned settingsOpened_=0,settingsSaved_=0,teleportRequests_=0,teleportsConfirmed_=0,seedChanges_=0;
-    CaveEntrance nextEntrance_=CaveEntrance::Hillside;
-    std::size_t landmarkIndex_=0;
-    std::size_t stormIndex_=0;
-    std::size_t stoneIndex_=0,riverIndex_=0,snowIndex_=0,forestIndex_=0,phenomenonIndex_=0;
+    unsigned settingsOpened_=0,settingsSaved_=0,teleportRequests_=0,teleportsConfirmed_=0;
 };
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show) {
@@ -1211,8 +1198,33 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show) {
     Options options;
     try {
         options=parseOptions();
-        Application app(options);
-        return app.run(instance,show);
+        bool launcher=!options.resumeExplicit && !options.noResume && !options.worldOptions && !options.frames && !options.paused;
+        for(;;) {
+            std::unique_ptr<LoadedState> loaded;unsigned slot=autoSlot;
+            if(launcher) {
+                const auto remember=[&](std::uint64_t seed) {
+                    if(seed!=options.preferences.seed || !std::filesystem::exists(options.settingsPath)) {
+                        auto preferences=options.preferences;preferences.seed=seed;
+                        savePreferences(options.settingsPath,preferences);
+                        if(seed!=options.preferences.seed) ++options.menuSeedChanges;
+                        options.preferences=preferences;
+                    }
+                    options.config.seed=seed;
+                };
+                const auto choice=mainMenu(options.preferences.seed,remember,options.saveDirectory,[&](unsigned selected){
+                    loaded=loadState(slotPath(options.saveDirectory,selected));slot=selected;
+                });
+                if(choice==MainChoice::Exit) return 0;
+            }
+            {
+                Application app(options,std::move(loaded),slot);
+                const int code=app.run(instance,show,launcher);
+                if(!app.returningToMenu()) return code;
+            }
+            Options fresh;fresh.settingsPath=options.settingsPath;fresh.saveDirectory=options.saveDirectory;
+            fresh.noAutosave=options.noAutosave;fresh.report=options.report;
+            readUserSettings(fresh);options=std::move(fresh);launcher=true;
+        }
     } catch(const std::exception& error) {
         if(!options.report.empty()) { std::ofstream out(options.report); out << "status=error\nmessage=" << error.what() << '\n'; }
         if(options.frames==0) MessageBoxA(nullptr,error.what(),"PlanetLab",MB_OK|MB_ICONERROR);

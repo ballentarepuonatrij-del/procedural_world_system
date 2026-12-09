@@ -1,4 +1,5 @@
 #include "planet/renderer.hpp"
+#include "planet/descent_key.hpp"
 #include "planet/landscape.hpp"
 #include "planet/karst.hpp"
 #include "planet/win32_audio.hpp"
@@ -440,8 +441,7 @@ public:
                 const auto down=[](int key) { return (GetAsyncKeyState(key)&0x8000)!=0; };
                 input.forward=static_cast<double>(down('W'))-static_cast<double>(down('S'));
                 input.right=static_cast<double>(down('D'))-static_cast<double>(down('A'));
-                if(!down(VK_LMENU)) altChord_=false;
-                input.vertical=static_cast<double>(down(VK_SPACE))-static_cast<double>(down(VK_LMENU) && !down('Z') && !altChord_);
+                input.vertical=static_cast<double>(down(VK_SPACE))-descentKey_.fraction(GetTickCount(),dt);
                 input.sprint=down(VK_LSHIFT); input.jump=down(VK_SPACE);
             }
             const auto navigationStart=Clock::now();
@@ -966,6 +966,7 @@ private:
         if(renderer_) renderer_->invalidate();
     }
     void captureMouse(bool captured) {
+        if(!captured) descentKey_={};
         if(captured==view_.captured) return;
         view_.captured=captured;
         if(captured) {
@@ -1141,17 +1142,26 @@ private:
                 }
                 return 0;
             case WM_KEYDOWN:
-                if(!(lParam&(1LL<<30)) && app->renderer_) app->key(wParam);
-                return 0;
             case WM_SYSKEYDOWN:
+                if(wParam==VK_MENU && !(lParam&(1LL<<24))) {
+                    if(app->view_.captured && !(lParam&(1LL<<30))) app->descentKey_.press(static_cast<std::uint32_t>(GetMessageTime()));
+                    return 0;
+                }
                 if(wParam=='Z' && (lParam&(1LL<<29))) {
-                    app->altChord_=true;
+                    app->descentKey_.useForShortcut();
                     if(!(lParam&(1LL<<30))) app->view_.interfaceVisible=!app->view_.interfaceVisible;
                     return 0;
                 }
+                if(message==WM_KEYDOWN) {
+                    if(!(lParam&(1LL<<30)) && app->renderer_) app->key(wParam);
+                    return 0;
+                }
                 return DefWindowProcW(window,message,wParam,lParam);
+            case WM_KEYUP:
             case WM_SYSKEYUP:
-                if(wParam==VK_MENU) {app->altChord_=false;return 0;}
+                if(wParam==VK_MENU && !(lParam&(1LL<<24))) {
+                    app->descentKey_.release(static_cast<std::uint32_t>(GetMessageTime()));return 0;
+                }
                 return DefWindowProcW(window,message,wParam,lParam);
             case WM_SYSCHAR:return 0;
             case WM_SYSCOMMAND:
@@ -1185,7 +1195,8 @@ private:
     std::string stateWarning_;
     bool autoLoaded_=false,autoSaved_=false,autoSaveBlocked_=false,recoveredSave_=false;
     unsigned saves_=0,loads_=0;int lastSaveSlot_=-1,lastLoadSlot_=-1;
-    bool running_=true,returnToMenu_=false,altChord_=false;
+    bool running_=true,returnToMenu_=false;
+    DescentKey descentKey_;
     bool focused_=true;
     bool resetFrameClock_=false,globeDragging_=false;
     POINT globeMouse_{};

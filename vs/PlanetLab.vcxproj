@@ -59,6 +59,7 @@
     <ClInclude Include="..\include\planet\win32_audio.hpp" />
     <ClInclude Include="..\include\planet\win32_dialogs.hpp" />
     <ClInclude Include="..\src\win32_controls.hpp" />
+    <ClInclude Include="..\include\planet\descent_key.hpp" />
     <ClInclude Include="..\include\planet\win32_explorer.hpp" />
     <ClInclude Include="..\include\planet\win32_foliage.hpp" />
     <ClInclude Include="..\include\planet\win32_grass.hpp" />

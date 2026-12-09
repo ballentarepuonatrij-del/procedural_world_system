@@ -1,4 +1,5 @@
 #include "planet/navigation.hpp"
+#include "planet/descent_key.hpp"
 #include "planet/explorer_body.hpp"
 #include "planet/weather.hpp"
 #include "planet/hydrology.hpp"
@@ -1584,6 +1585,22 @@ void registerTests() {
         near(dot(e.up(),e.horizontalForward()),0,1e-12,"Heading remains tangent");
         require(std::abs(longitude(e.up()))>3,"Crossed pole");
         e.teleport(w,{0,1,0}); near(dot(e.up(),e.horizontalForward()),0,1e-12,"Exact pole frame");
+    });
+    test("navigation","Alt shortcuts, taps and holds across input frames",[] {
+        DescentKey key;
+        key.press(1000);
+        near(key.fraction(1010,.1),0,0,"A frame between Alt and Z does not start a descent");
+        key.useForShortcut();
+        near(key.fraction(1300,.1),0,0,"Holding the chord leaves altitude unchanged");
+        key.release(1320);
+        near(key.fraction(1330,.1),0,0,"Releasing the chord does not replay a tap");
+        key.press(0xfffffff0U);key.release(24);
+        near(key.fraction(25,.025),1,1e-10,"A standalone tap survives timer wrap and a frame boundary");
+        near(key.fraction(50,.025),.6,1e-10,"Only the remaining tap duration is applied");
+        key.press(2000);
+        near(key.fraction(2150,.05),1,0,"Holding Alt gives full descent speed");
+        key.release(2180);
+        near(key.fraction(2200,.05),0,0,"A held key stops on release");
     });
     test("navigation","Flight collision and altitude cap",[] {
         World w; Explorer e(w); e.flying=true; e.flightSpeed=20000;

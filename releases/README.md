@@ -1,4 +1,10 @@
-# Скачать PlanetLab 0.42.1
+# Скачать PlanetLab 0.43.0
+
+Морось, крупные капли, мелкий колючий снег и хлопья различаются формой, скоростью падения и сносом ветром. Их можно сравнить в **Настройки → Опытные**. В архиве исходников находятся решение `PlanetLab.sln`, проекты x64 и файл компонентов `.vsconfig` для Visual Studio 2026.
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.43.0-win64.zip) · [Исходники и решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.43.0-source.zip) · [Видео четырёх видов осадков](images/precipitation-0.43.0.mp4) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+## Главное меню и спуск в полёте 0.42.1
 
 Главное меню запоминает Seed и открывает сохранённые миры. В игре **Esc** открывает паузу, опыты и скорость времени находятся в **Настройки → Опытные**. Для сборки исходников установите компоненты из `.vsconfig` и откройте `PlanetLab.sln` в Visual Studio 2026.
 

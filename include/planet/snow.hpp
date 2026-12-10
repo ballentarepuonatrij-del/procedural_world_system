@@ -38,7 +38,13 @@ struct SnowBudget {
 };
 struct SnowSample {bool available=false;double bed=0,depth=0,swe=0,airborne=0,meltRate=0,weight=0;};
 struct SnowAtmosphere {SnowForcing forcing;double fraction=0,large=0,fallingMmH=0,blowing=0,visibility=100000;};
-struct SnowParticle {Vec3 up;double altitude=0,radius=0,opacity=0;bool coarse=false,blowing=false;};
+struct SnowParticle {
+    Vec3 up;
+    double altitude=0,radius=0,opacity=0;
+    bool coarse=false,blowing=false;
+    double angle=0; // rotation of an aggregate in the image plane
+    unsigned shape=0;
+};
 class Snow {
     friend class StateCodec;
     friend class Hydrology;

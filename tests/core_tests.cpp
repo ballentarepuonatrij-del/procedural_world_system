@@ -4,6 +4,7 @@
 #include "planet/weather.hpp"
 #include "planet/hydrology.hpp"
 #include "planet/sound.hpp"
+#include "planet/precipitation.hpp"
 #include "planet/preferences.hpp"
 #include "planet/globe_camera.hpp"
 #include "planet/lighting.hpp"

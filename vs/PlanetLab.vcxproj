@@ -44,6 +44,7 @@
     <ClCompile Include="..\src\win32_audio.cpp" />
     <ClCompile Include="..\src\win32_dialogs.cpp" />
     <ClCompile Include="..\src\win32_menus.cpp" />
+    <ClCompile Include="..\src\win32_precipitation.cpp" />
     <ClCompile Include="..\src\win32_explorer.cpp" />
     <ClInclude Include="..\src\stone_shading.hpp" />
     <ClCompile Include="..\src\win32_stone_shading.cpp" />

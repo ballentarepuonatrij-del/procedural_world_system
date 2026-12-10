@@ -180,16 +180,7 @@ Renderer::Renderer(HDC dc,bool proceduralMaterials,bool grassShaders,bool foliag
         cloudPixels[i+3]=static_cast<unsigned char>(255*clamp(density,0.0,1.0));
     }
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,64,64,0,GL_RGBA,GL_UNSIGNED_BYTE,cloudPixels.data());
-    // White crystals need only a soft alpha footprint, not the clouds' shaded RGB.
-    glGenTextures(1,&snowTexture_);glBindTexture(GL_TEXTURE_2D,snowTexture_);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-    std::array<unsigned char,32*32> snowPixels{};
-    for(int y=0;y<32;++y) for(int x=0;x<32;++x)
-        snowPixels[static_cast<std::size_t>(y*32+x)]=static_cast<unsigned char>(255*(1-smoothstep(.3,.96,std::hypot((x+.5)/16-1,(y+.5)/16-1))));
-    glTexImage2D(GL_TEXTURE_2D,0,GL_ALPHA,32,32,0,GL_ALPHA,GL_UNSIGNED_BYTE,snowPixels.data());
+    initPrecipitationTexture();
 }
 Renderer::~Renderer() {
     discardSunUpload();if(sunChunks_) glDeleteLists(sunChunks_,sunChunksCount_);
@@ -205,7 +196,7 @@ Renderer::~Renderer() {
     glDeleteLists(font_,96); glDeleteLists(headingFont_,96);
     glDeleteTextures(1,&detailTexture_);
     glDeleteTextures(1,&treeAtlas_);glDeleteTextures(1,&cloudTexture_);
-    glDeleteTextures(1,&snowTexture_);
+    glDeleteTextures(1,&precipitationTexture_);
 }
 std::string Renderer::device() const {
     const auto* vendor=glGetString(GL_RENDERER);
@@ -1039,7 +1030,12 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         if(explorer.swimming() && !submerged && !explorer.underground() && liquid.ice.cover<.001 && !wireframe)
             explorerPainter_.drawThroughWater(surfaceEye(explorer,radius),Explorer::eyeHeight+liquid.surfaceLevel-explorer.altitude(),
                                               liquid.depth,liquid.sediment,shadowsUsed_);
-        if(!submerged) {drawWeather(world,explorer,simulation,view,daylight);drawSnow(world,explorer,simulation,daylight);drawDust(world,explorer);}
+        if(!submerged) {
+            drawWeather(world,explorer,simulation,view);
+            if(!explorer.underground())
+                drawPrecipitation(world,explorer,simulation,view,surfaceEye(explorer,radius),snowAir);
+            drawDust(world,explorer);
+        }
     }
     tone_.apply(view.width,view.height,view.gamma,view.brightness);
     drawHud(world,explorer,simulation,view);
@@ -1503,7 +1499,7 @@ void Renderer::drawDistantTrees(const Explorer& explorer,const ViewState& view,V
     glDrawArrays(GL_QUADS,0,static_cast<GLsizei>(treeVertices_.size()));
     glPopClientAttrib();glPopAttrib();
 }
-void Renderer::drawWeather(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,double daylight) {
+void Renderer::drawWeather(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view) {
     DrawTimer timer{timings_.weather};
     const auto& weather=simulation.weather;
     if(!weather.windEnabled()) return;
@@ -1557,28 +1553,6 @@ void Renderer::drawWeather(const World& world,const Explorer& explorer,const Sim
         emit(s.center+horizontal+vertical,1,1); emit(s.center-horizontal+vertical,0,1);
     }
     glEnd(); glDisable(GL_TEXTURE_2D);
-    const auto air=weather.sample(explorer.up());
-    const auto snow=simulation.water.snow.atmosphere(world,weather,explorer.up(),world.surface(explorer.up()));
-    const double rain=air.rainRate*3600*(1-snow.fraction)+simulation.rainExperiment();
-    if(rain>.1) {
-        const int count=static_cast<int>(clamp(rain*24,24.0,1800.0));
-        const double time=std::remainder(view.seconds,100000.0);
-        const auto wind=air.velocity*.7,vertical=explorer.up();
-        const auto wrap=[](double x,double span) {return x-span*std::floor(x/span)-span/2;};
-        glLineWidth(1);glBegin(GL_LINES);
-        for(int i=0;i<count;++i) {
-            const auto id=hash64(world.config().seed+static_cast<unsigned>(i)+78123);
-            const double x=wrap(randomUnit(id)*120+dot(wind,east(explorer.up()))*time,120);
-            const double z=wrap(randomUnit(id+1)*120+dot(wind,north(explorer.up()))*time,120);
-            const double y=wrap(randomUnit(id+2)*60-7*time,60);
-            const auto position=eye+east(explorer.up())*x+north(explorer.up())*z+vertical*y;
-            const auto head=local(position-origin),tail=local(position-origin-(wind-vertical*7)*.08);
-            const float light=static_cast<float>(.025+.975*daylight);
-            glColor4f(.62f*light,.79f*light,.92f*light,.43f);glVertex3d(head.x,head.y,head.z);
-            glColor4f(.7f*light,.84f*light,light,.06f);glVertex3d(tail.x,tail.y,tail.z);++rainCount_;
-        }
-        glEnd();
-    }
     const double flash=simulation.global.flash(explorer.up());
     if(flash>0) {
         glDisable(GL_FOG);glLineWidth(3);glColor4f(.82f,.88f,1,static_cast<float>(std::min(1.0,flash*2)));
@@ -1613,34 +1587,6 @@ void Renderer::drawWeather(const World& world,const Explorer& explorer,const Sim
         glEnd(); glLineWidth(1);
     }
     glDisable(GL_FOG); glDisable(GL_BLEND); glDepthMask(GL_TRUE);
-}
-void Renderer::drawSnow(const World& world,const Explorer& explorer,const Simulation& simulation,double daylight) {
-    DrawTimer timer{timings_.snow};if(explorer.underground()) return;
-    const auto flakes=simulation.water.snow.particles(world,simulation.weather,explorer.up(),explorer.altitude());
-    if(flakes.empty()) return;
-    const auto local=[&](Vec3 p) {const auto q=p-anchor_*world.config().radius;return Vec3{dot(q,east_),dot(q,anchor_),dot(q,north_)};};
-    const auto vector=[&](Vec3 p) {return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)};};
-    const auto eye=surfaceEye(explorer,world.config().radius);
-    const auto right=vector(explorer.right()),up=vector(normalized(cross(explorer.right(),explorer.forward())));
-    const float light=static_cast<float>(.006+.97*daylight);
-    glPushAttrib(GL_ALL_ATTRIB_BITS);glDisable(GL_LIGHTING);glDisable(GL_FOG);glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
-    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,snowTexture_);glBegin(GL_QUADS);
-    for(const auto& p:flakes) {
-        const auto position=p.up*(world.config().radius+p.altitude);const double distance=length(position-eye);
-        if(dot(position-eye,explorer.forward())<.1 || p.opacity<.005) continue;
-        const auto center=local(position);
-        // Subpixel crystals are represented by bounded sprites; their count is
-        // a visual sample of precipitation, not a count of physical snow grains.
-        const double radius=std::max(p.radius,distance*(p.coarse ? .0025 : .001));
-        const auto horizontal=right*(radius*(p.blowing ? 2.5 : 1)),vertical=up*radius;
-        glColor4f(light*.94f,light*.98f,light,static_cast<float>(p.opacity));
-        const auto emit=[](Vec3 v,double u,double w){glTexCoord2d(u,w);glVertex3d(v.x,v.y,v.z);};
-        emit(center-horizontal-vertical,0,0);emit(center+horizontal-vertical,1,0);
-        emit(center+horizontal+vertical,1,1);emit(center-horizontal+vertical,0,1);
-        ++snowCount_;if(p.coarse) ++coarseSnowCount_;if(p.blowing) ++blowingSnowCount_;
-    }
-    glEnd();glPopAttrib();
 }
 void Renderer::drawDust(const World& world,const Explorer& explorer) {
     DrawTimer timer{timings_.phenomena};if(phenomena_.dust<.01) return;

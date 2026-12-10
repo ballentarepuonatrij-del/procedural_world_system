@@ -997,7 +997,7 @@ private:
             {L"Туман",Phenomenon::Fog},{L"Пыль",Phenomenon::Dust},{L"Естественные явления",Phenomenon::Natural}},[this](auto p){visitPhenomenon(p);});
         addChoices<StormKind>(items,L"Штормы и дождь",{{L"Тропический циклон",StormKind::Hurricane},{L"Внетропический циклон",StormKind::Cyclone},
             {L"Гроза",StormKind::Thunderstorm}},[this](auto storm){if(!visitStorm(storm)) throw std::runtime_error("No active storm of this kind on the planet");});
-        addChoices<double>(items,L"Штормы и дождь",{{L"Дождь 30 мм/ч",30},{L"Ливень 80 мм/ч",80},{L"Естественные осадки",0}},
+        addChoices<double>(items,L"Штормы и дождь",{{L"Морось 0,8 мм/ч",.8},{L"Дождь 30 мм/ч",30},{L"Ливень 80 мм/ч",80},{L"Естественные осадки",0}},
             [this](double rain){simulation_.setRainExperiment(rain);});
         addChoices<double>(items,L"Ветер и течения",{{L"Ветер 8 м/с",8},{L"Ветер 16 м/с",16},{L"Ветер 32 м/с",32}},
             [this](double wind){simulation_.motion.setWindExperiment(wind);});

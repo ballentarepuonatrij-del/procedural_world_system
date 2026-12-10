@@ -7,6 +7,33 @@ struct SnowFixture {
     }
 };
 void registerSnowTests() {
+    test("weather","Drizzle and large drops keep distinct speeds and continuous world positions",[] {
+        std::vector<RainDrop> fine,shower,next;
+        const Vec3 observer{124.,735.,-86.},wind{3.,0.,-2.};
+        const double seconds=79*86400.;
+        sampleRain(fine,42,.4,seconds,observer,wind);
+        sampleRain(shower,42,80,seconds,observer,wind);
+        require(fine.size()>150 && shower.size()>fine.size() && shower.size()<1800,"Bounded visible rain populations");
+        unsigned large=0,close=0;
+        for(const auto& drop:shower) {
+            large+=drop.large ? 1U : 0U;
+            require(drop.opacity>0 && drop.opacity<=1 && (drop.large ? -drop.velocity.y>5 : -drop.velocity.y<2.5),"Drop sizes have distinct terminal speeds");
+        }
+        for(const auto& drop:fine) {require(!drop.large,"Drizzle is fine");if(length(drop.offset)<5) ++close;}
+        require(large>shower.size()/2 && close>fine.size()/5,"Shower contains large drops and drizzle has a near field");
+        const Vec3 walk{.14,.06,-.09};
+        sampleRain(next,42,.4,seconds+.025,observer+walk,wind);
+        unsigned continuous=0;
+        for(const auto& drop:fine) {
+            const auto it=std::find_if(next.begin(),next.end(),[&](const RainDrop& other){return other.size==drop.size;});
+            if(it!=next.end() && length(it->offset-(drop.offset+drop.velocity*.025-walk))<1e-6) ++continuous;
+        }
+        require(continuous*100>fine.size()*85,"A walking camera passes through falling drops between recycling events");
+        sampleRain(next,42,.4,seconds,observer,wind);
+        require(next.size()==fine.size(),"Returning to a paused snapshot reproduces the field");
+        for(std::size_t i=0;i<next.size();++i) near(length(next[i].offset-fine[i].offset),0,0,"Deterministic drop placement");
+        sampleRain(next,42,0,seconds,observer,wind);require(next.empty(),"Dry air clears the previous frame");
+    });
     test("snow","Precipitation phase and reference cover respect temperature and water",[] {
         near(snowFraction(260,.8),1,0,"Cold precipitation is solid");
         near(snowFraction(282,1),0,0,"Warm precipitation is liquid");
@@ -117,9 +144,33 @@ void registerSnowTests() {
         require(!fine.empty() && large.size()>fine.size() && large.size()<=2600,"Bounded precipitation visual budget");
         unsigned big=0;for(std::size_t i=0;i<large.size();++i) {
             big+=large[i].coarse ? 1U : 0U;near(length(large[i].up-paused[i].up),0,0,"Pause retains particle positions");
-            require(std::isfinite(large[i].altitude) && large[i].radius>0 && large[i].opacity>=0,"Finite flakes");
+            require(std::isfinite(large[i].angle) && large[i].shape<4 && std::isfinite(large[i].altitude) &&
+                    large[i].radius>0 && large[i].opacity>0 && large[i].opacity<=1,"Finite flakes and valid aggregate silhouettes");
         }
         require(big>static_cast<double>(large.size())*.8,"Near-freezing precipitation favours large aggregates");
+        unsigned nearEye=0,grains=0;
+        for(const auto& flake:fine) {
+            if(length((flake.up-f.site)*f.world.config().radius)<7 && std::abs(flake.altitude-height)<5) ++nearEye;
+            if(!flake.coarse && flake.radius<=.010) ++grains;
+        }
+        require(nearEye>fine.size()/4 && grains*10>9*fine.size(),"Cold crystals are fine and visible at walking distance");
+        const auto checkFall=[&](SnowExperiment mode,const std::vector<SnowParticle>& start,bool coarse,double low,double high) {
+            Snow animated(f.world,f.site,f.clock);
+            animated.setExperiment(mode);animated.animate(f.world,weather,f.site,.05);
+            const auto next=animated.particles(f.world,weather,f.site,height);
+            unsigned matched=0;
+            for(const auto& flake:start) {
+                if(flake.coarse!=coarse) continue;
+                const auto it=std::find_if(next.begin(),next.end(),[&](const auto& p){return p.radius==flake.radius;});
+                if(it==next.end() || std::abs(it->altitude-flake.altitude)>1) continue; // recycled at a volume boundary
+                const double speed=(flake.altitude-it->altitude)/.05;
+                require(speed>=low && speed<=high,"Terminal speed matches snow habit");
+                ++matched;
+            }
+            require(matched>20,"Tracked individual grains through two frames");
+        };
+        checkFall(SnowExperiment::Fine,fine,false,1.25,2.1);
+        checkFall(SnowExperiment::Large,large,true,.5,.98);
         snow.animate(f.world,weather,f.site,1);const auto moving=snow.particles(f.world,weather,f.site,height);
         require(!moving.empty() && length(moving.front().up-large.front().up)>1e-9,"Wind transports the falling flakes");
         require(snow.particles(f.world,weather,f.site,height+1000).empty(),"No near-ground particles above their layer");

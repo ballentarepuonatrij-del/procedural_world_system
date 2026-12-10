@@ -1,5 +1,6 @@
 #pragma once
 #include "planet/navigation.hpp"
+#include "planet/precipitation.hpp"
 #include "planet/hydrology.hpp"
 #include "planet/globe_camera.hpp"
 #include "planet/lighting.hpp"
@@ -163,8 +164,10 @@ private:
     void discardSunUpload();
     void prepareFauna(const World& world,const Explorer& explorer,const Fauna& fauna,bool shadows,Vec3 sun);
     void emitFauna();
-    void drawWeather(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,double daylight);
-    void drawSnow(const World& world,const Explorer& explorer,const Simulation& simulation,double daylight);
+    void drawWeather(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view);
+    void initPrecipitationTexture();
+    void drawPrecipitation(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,
+                           Vec3 eye,const SnowAtmosphere& snowAir);
     void drawGlobalWeather(const GlobalWeather& weather,const ViewState& view);
     void drawWater(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,double daylight);
     void drawRivers(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,double daylight);
@@ -197,7 +200,10 @@ private:
     void drawDistantTrees(const Explorer& explorer,const ViewState& view,Vec3 eye,bool wireframe);
     DistantClouds distantClouds_;
     std::size_t distantCloudCount_=0,horizonTriangles_=0;
-    GLuint cloudTexture_=0,snowTexture_=0;
+    GLuint cloudTexture_=0,precipitationTexture_=0;
+    std::vector<RainDrop> rainDrops_;
+    struct ParticleVertex {float u,v;std::array<unsigned char,4> color;float x,y,z;};
+    std::vector<ParticleVertex> particleVertices_;
     std::size_t cloudCount_=0;
     std::vector<SurfaceWaterVertex> waterVertices_;
     std::vector<std::array<std::size_t,3>> waterTriangles_;

@@ -65,6 +65,7 @@
     <ClCompile Include="..\src\river_terrain.cpp" />
     <ClCompile Include="..\src\shadows.cpp" />
     <ClCompile Include="..\src\snow.cpp" />
+    <ClCompile Include="..\src\precipitation.cpp" />
     <ClCompile Include="..\src\sound.cpp" />
     <ClCompile Include="..\src\sound_scene.cpp" />
     <ClCompile Include="..\src\state.cpp" />
@@ -107,6 +108,7 @@
     <ClInclude Include="..\include\planet\rivers.hpp" />
     <ClInclude Include="..\include\planet\shadows.hpp" />
     <ClInclude Include="..\include\planet\snow.hpp" />
+    <ClInclude Include="..\include\planet\precipitation.hpp" />
     <ClInclude Include="..\include\planet\sound.hpp" />
     <ClInclude Include="..\include\planet\state.hpp" />
     <ClInclude Include="..\include\planet\stones.hpp" />

@@ -1,4 +1,5 @@
 #include "planet/snow.hpp"
+#include "planet/precipitation.hpp"
 #include <stdexcept>
 
 namespace planet {
@@ -21,7 +22,6 @@ double referenceSnowDepth(const Sample& s) {
     return 1.1*(1-smoothstep(257.15,275.15,s.temperature))*clamp(s.precipitation/850.,.1,1.4);
 }
 namespace {
-double periodic(double x,double size) {return x-size*std::floor(x/size);}
 void deposit(SnowCell& c,double amount,double density) {c.swe+=amount;c.depth+=amount*1000/density;}
 void remove(SnowCell& c,double amount) {
     c.depth*=c.swe>0 ? std::max(0.,1-amount/c.swe) : 0;c.swe=std::max(0.,c.swe-amount);
@@ -248,23 +248,35 @@ std::vector<SnowParticle> Snow::particles(const World& w,const Weather& weather,
     std::vector<SnowParticle> result;if(!active() || !initialized_) return result;
     const auto ground=sample(observer);if(!ground.available || altitude-ground.bed>100) return result;
     const auto a=atmosphere(w,weather,observer,ground.bed);
-    const unsigned falling=static_cast<unsigned>(std::min(1600.,a.fallingMmH*250)),blowing=static_cast<unsigned>(a.blowing*1000);
+    const double amount=std::min(1600.,460.*std::sqrt(a.fallingMmH));
+    const unsigned falling=static_cast<unsigned>(std::ceil(amount)),blowing=static_cast<unsigned>(a.blowing*1000);
     if(falling+blowing==0) return result;
     result.reserve(falling+blowing);
     const double projection=dot(observer,anchor_),cx=dot(observer,east_)*config_.radius/projection,cz=dot(observer,north_)*config_.radius/projection;
     for(unsigned i=0;i<falling+blowing;++i) {
-        const auto id=hash64(config_.seed^hash64(i+0x5a018ULL));const bool blown=i>=falling,large=!blown && randomUnit(id+2)<a.large;
+        const bool blown=i>=falling;
+        const auto id=hash64(config_.seed^hash64(blown ? i-falling+0x762cdULL : i+0x5a018ULL));
+        const bool large=!blown && randomUnit(id+2)<a.large;
         const double response=blown ? 1 : large ? .75 : .95;
-        const double x=cx+periodic(randomUnit(id)*128+driftX_*response-cx,128)-64;
-        const double z=cz+periodic(randomUnit(id+1)*128+driftZ_*response-cz,128)-64;
-        const auto s=sampleLocal(x,z);if(!s.available) continue;
-        const double terminal=large ? .65+.55*randomUnit(id+3) : .25+.4*randomUnit(id+3);
-        const double height=blown ? s.bed+s.depth+.08+2.4*std::pow(randomUnit(id+4),2)+.12*std::sin(time_*2+randomUnit(id+5)*tau) :
-            std::floor(altitude/80)*80-20+periodic(randomUnit(id+4)*120-time_*terminal,120);
-        if(height<s.bed+s.depth+.02 || height>altitude+65) continue;
-        const double flutter=blown ? 0 : (large ? .3 : .08)*std::sin(time_*(large ? 1.4 : 2.8)+randomUnit(id+5)*tau);
-        result.push_back({directionAt(x+flutter,z+flutter*.4),height,large ? .02+.018*randomUnit(id+6) : .006,
-            (blown ? .42 : .85)*(1-smoothstep(45.,64.,std::hypot(x-cx,z-cz))),large,blown});
+        constexpr std::array<double,5> spans{12.,12.,12.,26.,70.},heights{9.,9.,9.,19.,46.};
+        const auto band=(blown ? i-falling : i)%spans.size();
+        const double span=spans[band],verticalSpan=heights[band];
+        const double phase=randomUnit(id+5)*tau;
+        const double swing=time_*(1.25+.65*randomUnit(id+7))+phase;
+        const double sway=large ? .33 : .035;
+        const double dx=precipitationOffset(randomUnit(id)*span+driftX_*response+sway*std::sin(swing)-cx,span);
+        const double dz=precipitationOffset(randomUnit(id+1)*span+driftZ_*response+sway*.7*std::cos(swing)-cz,span);
+        const auto s=sampleLocal(cx+dx,cz+dz);if(!s.available) continue;
+        const double terminal=large ? .5+.48*randomUnit(id+3) : 1.25+.85*randomUnit(id+3);
+        const double height=blown ? s.bed+s.depth+.16+2.4*std::pow(randomUnit(id+4),2)+.10*std::sin(2*time_+phase) :
+            altitude+precipitationOffset(randomUnit(id+4)*verticalSpan-time_*terminal-altitude,verticalSpan);
+        if(height<s.bed+s.depth+.02) continue;
+        const double edge=2*std::max({std::abs(dx)/span,std::abs(dz)/span,blown ? 0. : std::abs(height-altitude)/verticalSpan});
+        const double opacity=(blown ? .70 : std::min(1.,amount-i))*(1-smoothstep(.78,1.,edge));
+        if(opacity<.008) continue;
+        const double size=randomUnit(id+6);
+        result.push_back({directionAt(cx+dx,cz+dz),height,large ? .023+.024*size : .005+.005*size,opacity,large,blown,
+                          phase+.7*std::sin(swing),static_cast<unsigned>(randomUnit(id+8)*4)});
     }
     return result;
 }

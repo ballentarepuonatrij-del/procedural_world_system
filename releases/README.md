@@ -1,4 +1,10 @@
-# Скачать PlanetLab 0.43.0
+# Скачать PlanetLab 0.44.0
+
+Исследователь заходит на низкие камни, запрыгивает на валуны и переходит между глыбами. Сохранение на вершине восстанавливает положение ног на камне. Архив исходников содержит решение `PlanetLab.sln`, проекты x64 и файл компонентов `.vsconfig` для Visual Studio 2026.
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.44.0-win64.zip) · [Исходники и решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.44.0-source.zip) · [Шаг и прыжок в игре](images/rock-footing-0.44.0.mp4) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+## Частицы дождя и снега 0.43.0
 
 Морось, крупные капли, мелкий колючий снег и хлопья различаются формой, скоростью падения и сносом ветром. Их можно сравнить в **Настройки → Опытные**. В архиве исходников находятся решение `PlanetLab.sln`, проекты x64 и файл компонентов `.vsconfig` для Visual Studio 2026.
 

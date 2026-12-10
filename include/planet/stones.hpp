@@ -12,6 +12,12 @@ std::optional<StoneVisit> stoneVisit(std::string_view name);
 struct StoneObservation {Vec3 position;SurfaceObject target;unsigned members;};
 StoneObservation findFieldstone(const World& world,StoneVisit visit);
 
+class Hydrology;
+struct StoneFoundation {double elevation; Vec3 normal;}; // normal in planet coordinates
+StoneFoundation stoneFoundation(const World& world,const Hydrology* water,const SurfaceObject& stone);
+// Close-range shell in metres, with X east, Y up, Z south at the stone's root.
+std::vector<Triangle> stoneContactMesh(const SurfaceObject& stone,Vec3 localGroundNormal);
+
 enum class StoneLod { Far, Middle, Near };
 StoneLod stoneLod(double radius,double distance);
 struct StoneVertex {

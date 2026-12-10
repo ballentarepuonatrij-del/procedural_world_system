@@ -1,7 +1,9 @@
 #pragma once
 #include "planet/surface_detail.hpp"
+#include <memory>
 
 namespace planet {
+class ObjectContacts;
 class Hydrology;
 class WaterMotion;
 struct LiquidSample;
@@ -23,8 +25,10 @@ public:
     Vec3 horizontalForward() const { return heading_; }
     Vec3 right() const { return normalized(cross(heading_,up_)); }
     double altitude() const { return altitude_; }
+    double stepViewOffset() const {return flying || onCaveRope() ? 0 : stepViewOffset_;}
     double heading() const { return std::atan2(dot(heading_,east(up_)),dot(heading_,north(up_))); }
     double pitch() const { return pitch_; }
+    std::optional<double> objectSupport(Vec3 up,double ceiling) const;
     bool grounded() const { return grounded_; }
     bool underground() const { return underground_; }
     bool swimming() const { return swimming_; }
@@ -36,6 +40,10 @@ public:
 private:
     void step(const World& world, const Input& input, double dt,const Hydrology* water,const WaterMotion* motion,const Flora* flora,bool wavesMoving);
     void refreshObstacles(const World& world,const Hydrology* water,const Flora* flora);
+    std::shared_ptr<const ObjectContacts> contacts_;
+    std::uint64_t contactWaterRevision_=0,contactWaterSteps_=0;
+    double stepViewOffset_=0;
+    bool onStone_=false;
     std::vector<SurfaceObject> obstacles_;
     Vec3 obstacleAnchor_{};
     std::uint64_t obstacleSeed_=0;

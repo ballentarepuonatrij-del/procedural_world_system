@@ -1,4 +1,5 @@
 #include "planet/navigation.hpp"
+#include "object_contacts.hpp"
 #include "planet/karst.hpp"
 #include "planet/hydrology.hpp"
 #include <stdexcept>
@@ -15,7 +16,7 @@ void Explorer::teleport(const World& world, Vec3 position,const Hydrology* water
     swimming_=liquid.present && liquid.depth>eyeHeight; underwater_=false; swimVelocity_={};swimDrive_={};
     if(swimming_) { altitude_=liquid.level+0.22; grounded_=false; }
     if(liquid.ice.supports) {altitude_=liquid.surfaceLevel+eyeHeight;swimming_=false;grounded_=true;}
-    obstacleAnchor_={};
+    obstacleAnchor_={};contacts_.reset();onStone_=false;stepViewOffset_=0;
 }
 void Explorer::dive(const World& world,Vec3 direction,double depth,const Hydrology* water,const WaterMotion* motion) {
     if(!std::isfinite(depth) || depth<0 || depth>200) throw std::invalid_argument("Dive depth must be in [0,200] m");
@@ -44,6 +45,7 @@ void Explorer::update(const World& world, const Input& input, double dt,const Hy
     if(onCaveRope()) {
         if(flying || !cave_ || !cave_->karst) ropeDistance_=-1;
         else {
+            onStone_=false;stepViewOffset_=0;
             const auto rope=shaftRope(*cave_);const double end=rope.length();
             ropeDistance_=clamp(ropeDistance_-clamp(input.vertical,-1.,1.)*(input.sprint ? 4.5 : 2.8)*dt,0.,end);
             const auto boots=rope.at(ropeDistance_);
@@ -61,7 +63,7 @@ void Explorer::update(const World& world, const Input& input, double dt,const Hy
     for(unsigned i=0;i<moduleCount;++i)
         if(world.modules().enabled(static_cast<Module>(i))) modules|=1U<<i;
     if(modules!=obstacleModules_ || world.config().seed!=obstacleSeed_) {
-        obstacleAnchor_={}; obstacleModules_=modules; obstacleSeed_=world.config().seed;
+        obstacleAnchor_={};contacts_.reset();obstacleModules_=modules; obstacleSeed_=world.config().seed;
     }
     // Physics stays stable after slow frames. The desktop caps elapsed time at 0.1 s.
     while (dt > 1e-10) {
@@ -70,17 +72,30 @@ void Explorer::update(const World& world, const Input& input, double dt,const Hy
     }
     jumpHeld_ = input.jump;
 }
+std::optional<double> Explorer::objectSupport(Vec3 up,double ceiling) const {
+    return contacts_ && !flying && !underground_ ? contacts_->support(up,ceiling) : std::nullopt;
+}
 void Explorer::refreshObstacles(const World& world,const Hydrology* water,const Flora* flora) {
     const double day=flora ? flora->days() : 0;
     const bool young=flora && flora->young();
-    if(length(up_-obstacleAnchor_)*world.config().radius<12 && std::abs(day-obstacleFloraDay_)<.25 && young==obstacleYoung_) return;
+    const auto revision=water ? water->revision() : ~std::uint64_t{0};
+    const bool bedChanged=water && water->erosionEnabled() && water->steps()-contactWaterSteps_>=150;
+    if(contacts_ && contactWaterRevision_==revision && !bedChanged && length(up_-obstacleAnchor_)*world.config().radius<12 &&
+       std::abs(day-obstacleFloraDay_)<.25 && young==obstacleYoung_) return;
     obstacles_=surfaceObjects(world,up_,32,false,flora);
-    if(water) for(auto& object:obstacles_) object.elevation=water->ground(world,object.up);
+    if(water) for(auto& object:obstacles_) if(object.kind==DetailKind::Tree)
+        object.elevation=water->ground(world,object.up,object.elevation);
+    contacts_=std::make_shared<ObjectContacts>(world,water,obstacles_,up_);
+    contactWaterRevision_=revision;contactWaterSteps_=water ? water->steps() : 0;
     obstacleAnchor_=up_;
     obstacleFloraDay_=day; obstacleYoung_=young;
 }
 void Explorer::step(const World& world, const Input& input, double dt,const Hydrology* water,const WaterMotion* motion,const Flora* flora,bool wavesMoving) {
+    const double previousAltitude=altitude_;
+    const bool wasGrounded=grounded_,wasOnStone=onStone_;
+    const bool recoverContact=!contacts_;
     if(!flying) refreshObstacles(world,water,flora);
+    else if(contacts_) contacts_.reset();
     auto liquid=liquidAt(world,water,motion,up_);
     const bool onIce=liquid.ice.supports && altitude_-eyeHeight>=liquid.surfaceLevel-.08;
     const double immersed=liquid.present ? clamp((liquid.level-altitude_+eyeHeight)/eyeHeight,0.0,1.0) : 0;
@@ -90,7 +105,7 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
     Vec3 tangent = heading_*(input.forward*(swimming_ && underwater_ ? std::cos(pitch_) : 1)) + right()*input.right;
     const double magnitude = length(tangent);
     if (magnitude > 1) tangent = tangent/magnitude;
-    const double snowDepth=water && !underground_ ? water->snow.sample(up_).depth : 0;
+    const double snowDepth=water && !underground_ && !wasOnStone ? water->snow.sample(up_).depth : 0;
     const auto groundAt=[&](Vec3 p) {return water ? water->ground(world,p) : world.elevation(p);};
     constexpr double caveFlightLimit=30.0;
     bool inPassage=cave_ && underground_;
@@ -115,26 +130,15 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
     } else swimVelocity_={};
     const Vec3 previous = up_;
     const Vec3 previousHeading = heading_;
-    const double angle = length(velocity)*dt/(world.config().radius+altitude_);
+    Vec3 travel=velocity*dt;
+    if(!flying && !underground_ && length(travel)>0)
+        travel=contacts_->constrain(up_,travel,altitude_-eyeHeight,eyeHeight,grounded_ && !swimming_);
+    const double angle = length(travel)/(world.config().radius+altitude_);
     if (angle > 0) {
-        const Vec3 axis = normalized(cross(up_,velocity));
+        const Vec3 axis = normalized(cross(up_,travel));
         up_ = normalized(rotate(up_,axis,angle));
         heading_ = normalized(rotate(heading_,axis,angle));
         if(flying) cave_=world.caveSite(up_);
-    }
-    if(!flying && angle>0 && !underground_) {
-        for(const auto& object:obstacles_) {
-            const double solid=object.collisionRadius();
-            if(solid<=0 || altitude_-eyeHeight>object.elevation+object.collisionHeight() ||
-               altitude_<object.elevation) continue;
-            const double distance=length(up_-object.up)*world.config().radius;
-            const double before=length(previous-object.up)*world.config().radius;
-            // A player already inside an object (e.g. after toggling detail)
-            // can always walk out. Flight deliberately bypasses object collision.
-            if(distance<solid+0.3 && distance<before) {
-                up_=previous; heading_=previousHeading; break;
-            }
-        }
     }
     const auto advancedLiquid=angle>0 ? liquidAt(world,water,motion,up_) : liquid;
     const auto liquidFor=[&](Vec3 p)->const LiquidSample& {return length(p-previous)<1e-15 ? liquid : advancedLiquid;};
@@ -181,6 +185,15 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
         up_ = previous; heading_ = previousHeading;
         space=spaceAt(up_); floor=space.floor+eyeHeight;
     }
+    bool stoneFloor=false;
+    if(!space.roof && !space.inCavity && !flying) {
+        // Spawn, restore and leaving flight may start inside a solid. During
+        // ordinary movement a side contact can never lift us to a distant top.
+        const double reach=recoverContact ? 1e8 : altitude_-eyeHeight+(wasGrounded && !swimming_ ? ObjectContacts::stepHeight : .008)+1e-5;
+        if(const auto top=objectSupport(up_,reach);top && *top+eyeHeight>floor) {
+            floor=*top+eyeHeight;stoneFloor=true;
+        }
+    }
     if (flying) {
         double rise=input.vertical*speed*dt;
         if(!inPassage && space.inCavity && rise<0 && speed>caveFlightLimit) {
@@ -202,6 +215,7 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
         grounded_=altitude_<=floor+0.01;
     } else {
         if (input.jump && !jumpHeld_ && grounded_) {
+            altitude_=std::max(altitude_,floor);
             verticalSpeed_ = 4.5; grounded_ = false; jumpHeld_ = true;
         }
         const double g = world.config().gravity*std::pow(world.config().radius/(world.config().radius+altitude_),2);
@@ -214,6 +228,11 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
         else if (altitude_-floor > 0.001) grounded_ = false;
     }
     if(altitude_>space.ceiling-0.20) { altitude_=std::max(floor,space.ceiling-0.20); verticalSpeed_=std::min(0.0,verticalSpeed_); }
+    onStone_=stoneFloor && grounded_ && !swimming_;
+    const double rise=altitude_-previousAltitude;
+    if(wasGrounded && grounded_ && angle>0 && (onStone_ || wasOnStone) && std::abs(rise)<=ObjectContacts::stepHeight+.001)
+        stepViewOffset_=clamp(stepViewOffset_-rise,-ObjectContacts::stepHeight,.25);
+    stepViewOffset_=flying || swimming_ ? 0 : stepViewOffset_*std::exp(-14*dt);
     underground_=space.roof && altitude_<world.surface(up_);
     updateImmersion(liquidFor(up_));
 }

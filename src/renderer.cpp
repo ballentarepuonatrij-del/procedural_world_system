@@ -26,7 +26,7 @@ namespace {
 Vec3 surfaceEye(const Explorer& explorer,double radius) {
     const double reach=explorer.swimming() ? .065 : .225;
     const double lean=explorer.flying ? 0 : reach*smoothstep(radians(25),radians(82),-explorer.pitch());
-    return explorer.up()*(radius+explorer.altitude())+explorer.horizontalForward()*lean;
+    return explorer.up()*(radius+explorer.altitude()+explorer.stepViewOffset())+explorer.horizontalForward()*lean;
 }
 double surfaceNearPlane(const Explorer& explorer,bool submerged) {
     if(submerged || explorer.swimming() || explorer.underground()) return .08;
@@ -952,6 +952,10 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
                 }
                 y=dot(up*(radius+h)-origin,anchor_);
             }
+            if(const auto rock=explorer.objectSupport(up,explorer.altitude()-Explorer::eyeHeight+.40)) {
+                const double rockY=dot(up*(radius+*rock)-origin,anchor_);
+                if(rockY>=y) {y=rockY;sink=0;}
+            }
             if(liquid.ice.cover>0 && !explorer.underground()) {
                 const auto wet=liquidAt(world,&water,&simulation.motion,up);
                 const double iceY=dot(up*(radius+wet.surfaceLevel)-origin,anchor_);
@@ -961,7 +965,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             }
             return BodyContact{origin+east_*p.x+anchor_*y+north_*p.z,sink};
         };
-        explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),explorer.flying,explorer.swimDrive(),liquid.depth},
+        explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),explorer.flying,explorer.swimDrive(),liquid.depth,explorer.stepViewOffset()},
             view.frameSeconds,floorAt,origin,east_,north_,anchor_,keyLight_.direction,castShadows && !explorer.underground());
         if(!explorer.underground() || !caveCount_) explorerPainter_.draw();
         prepareFauna(world,explorer,simulation.fauna,castShadows,keyLight_.direction);

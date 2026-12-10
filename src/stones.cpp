@@ -1,8 +1,19 @@
 #include "planet/stones.hpp"
 #include "planet/rivers.hpp"
+#include "planet/hydrology.hpp"
 #include <stdexcept>
 
 namespace planet {
+StoneFoundation stoneFoundation(const World& world,const Hydrology* water,const SurfaceObject& stone) {
+    const auto up=stone.up,across=east(up),along=north(up);
+    const auto ground=[&](Vec3 p) {return water ? water->ground(world,p) : world.elevation(p);};
+    const double height=water ? water->ground(world,up,stone.elevation) : stone.elevation;
+    const double span=std::max(.65,stone.radius*.60),offset=span/world.config().radius;
+    const auto grade=[&](Vec3 axis) {
+        return (ground(normalized(up+axis*offset))-ground(normalized(up-axis*offset)))/(2*span);
+    };
+    return {height,normalized(up-across*grade(across)-along*grade(along))};
+}
 double mossSuitability(const Sample& h) {
     if(!std::isfinite(h.temperature) || h.ocean || h.freshwater || h.biome==Biome::Ice ||
        h.biome==Biome::Desert || h.biome==Biome::Beach) return 0;

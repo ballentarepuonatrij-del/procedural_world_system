@@ -28,6 +28,7 @@
     <Import Project="PlanetLab.Common.props" />
   </ImportGroup>
   <ItemGroup>
+    <ClCompile Include="..\src\object_contacts.cpp" />
     <ClCompile Include="..\src\stones.cpp" />
     <ClCompile Include="..\src\stone_mesh.cpp" />
     <ClCompile Include="..\src\forest_stand.cpp" />
@@ -80,6 +81,7 @@
     <ClCompile Include="..\src\weather.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\src\object_contacts.hpp" />
     <ClInclude Include="..\include\planet\caustics.hpp" />
     <ClInclude Include="..\include\planet\distant_clouds.hpp" />
     <ClInclude Include="..\include\planet\explorer_body.hpp" />

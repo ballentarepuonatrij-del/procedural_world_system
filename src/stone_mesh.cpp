@@ -93,6 +93,29 @@ struct Fieldstone {
         return {p,p+phase,color,static_cast<float>(dot(p,bedNormal)+phase.x),moss};
     }
 };
+std::vector<Vec3> shellPositions(const Fieldstone& shape,const Shell& topology,Vec3 supportNormal,
+                                 std::vector<Fieldstone::Sample>* appearance=nullptr) {
+    std::vector<Vec3> positions;positions.reserve(topology.directions.size());
+    const double vertical=std::max(.45,dot(supportNormal,shape.up));
+    const double gradeX=clamp(-dot(supportNormal,shape.right)/vertical,-.90,.90);
+    const double gradeZ=clamp(-dot(supportNormal,shape.back)/vertical,-.90,.90);
+    const double settle=shape.stone.lithology==Rock::Shale ? .72 : .49;
+    for(const auto d:topology.directions) {
+        const auto sample=shape.sample(d);
+        if(appearance) appearance->push_back(sample);
+        const auto p=sample.p;const double tilt=settle*(gradeX*p.x+gradeZ*p.z);
+        positions.push_back(shape.origin+shape.vector(p)+shape.up*tilt);
+    }
+    return positions;
+}
+}
+std::vector<Triangle> stoneContactMesh(const SurfaceObject& stone,Vec3 localGroundNormal) {
+    const Fieldstone shape(stone,{}, {0,1,0},{1,0,0});
+    const auto& topology=shell(StoneLod::Near);
+    const auto positions=shellPositions(shape,topology,localGroundNormal);
+    std::vector<Triangle> faces;faces.reserve(topology.faces.size());
+    for(const auto& f:topology.faces) faces.push_back({positions[f[0]],positions[f[1]],positions[f[2]]});
+    return faces;
 }
 StoneLod stoneLod(double radius,double distance) {
     return distance<5+13*radius ? StoneLod::Near : distance<11+38*radius ? StoneLod::Middle : StoneLod::Far;
@@ -105,19 +128,9 @@ Color stoneSurfaceColor(const StoneVertex& v) {
 void appendStoneMesh(const SurfaceObject& stone,Vec3 base,Vec3 up,Vec3 eastAxis,StoneLod lod,double snow,
                      std::vector<StoneVertex>& vertices,std::vector<Triangle>* shadows,Vec3 supportNormal) {
     const Fieldstone shape(stone,base,up,eastAxis);const auto& topology=shell(lod);
-    std::vector<Fieldstone::Sample> samples; samples.reserve(topology.directions.size());
-    std::vector<Vec3> positions,normalSums(topology.directions.size());positions.reserve(topology.directions.size());
-    // A block settling into a slope takes some of its inclination. Use the
-    // rendered support triangle so even a broad, thin slab meets the bank.
-    const double vertical=std::max(.45,dot(supportNormal,shape.up));
-    const double gradeX=clamp(-dot(supportNormal,shape.right)/vertical,-.90,.90);
-    const double gradeZ=clamp(-dot(supportNormal,shape.back)/vertical,-.90,.90);
-    const double settle=stone.lithology==Rock::Shale ? .72 : .49;
-    for(const auto d:topology.directions) {
-        samples.push_back(shape.sample(d));
-        const auto p=samples.back().p;const double tilt=settle*(gradeX*p.x+gradeZ*p.z);
-        positions.push_back(shape.origin+shape.vector(p)+shape.up*tilt);
-    }
+    std::vector<Fieldstone::Sample> samples;samples.reserve(topology.directions.size());
+    const auto positions=shellPositions(shape,topology,supportNormal,&samples);
+    std::vector<Vec3> normalSums(positions.size());
     std::vector<Vec3> normals;normals.reserve(topology.faces.size());
     for(const auto& f:topology.faces) {
         const auto n=cross(positions[f[1]]-positions[f[0]],positions[f[2]]-positions[f[0]]);

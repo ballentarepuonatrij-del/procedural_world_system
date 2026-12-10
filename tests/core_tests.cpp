@@ -1104,6 +1104,21 @@ void registerTests() {
         near(a.water.budget().storedWaterM3,b.water.budget().storedWaterM3,0,"No hidden water source");
         b.setClock(10000);near(b.flora.days(),60,0,"Noon clock change does not age plants");
     });
+    test("flora","A walker can cross a young shoot below stepping height",[] {
+        World w;Flora flora;flora.setYoung(true);
+        const auto sites=surfaceObjects(w,w.findLand(),180,false,&flora);
+        const double r=w.config().radius;
+        const auto shoot=std::find_if(sites.begin(),sites.end(),[&](const auto& s) {
+            if(s.kind!=DetailKind::Tree || s.height<.025 || s.height>.30) return false;
+            return std::none_of(sites.begin(),sites.end(),[&](const auto& other) {
+                return other.id!=s.id && other.collisionRadius()>0 && length(other.up-s.up)*r<1.6+other.radius;
+            });
+        });
+        require(shoot!=sites.end(),"An isolated live seedling from the young forest");
+        Explorer e(w);e.teleport(w,normalized(shoot->up-north(shoot->up)*(.8/r)));
+        e.update(w,{1},.65,nullptr,nullptr,&flora);
+        require(dot(e.up()-shoot->up,north(shoot->up))*r>.45,"The flexible shoot yields to the walker");
+    });
     test("flora","Navigation invalidates growing trunk collisions without movement",[] {
         World w;Flora f;f.setYoung(true);const auto sites=surfaceSites(w,w.findLand(),180,false);
         const auto tree=std::find_if(sites.begin(),sites.end(),[](const auto& o){return o.kind==DetailKind::Tree && o.suitability>.4;});
@@ -1764,6 +1779,10 @@ void registerTests() {
         walker.update(w,{1,0,0,false,false},1.2);
         require(length(walker.up()-tree->up)*w.config().radius>=clearance-0.02,"Cannot walk through trunk");
         require(length(walker.up()-start)*w.config().radius>0.5,"Walking reaches obstacle");
+        auto glancing=walker;
+        glancing.update(w,{1,1},.5);
+        require(dot(glancing.up()-walker.up(),east(tree->up))*w.config().radius>.5,"Diagonal contact retains motion along the trunk");
+        require(length(glancing.up()-tree->up)*w.config().radius>=clearance-.02,"The sliding body clears the trunk");
         w.modules().set(Module::SurfaceDetail,false);
         walker.update(w,{1,0,0,false,false},1.2);
         require(dot(walker.up()-tree->up,north(tree->up))>0,"Disabled obstacle no longer blocks movement");

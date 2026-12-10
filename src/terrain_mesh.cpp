@@ -58,7 +58,8 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
         const auto up=local(object.up);
         if(object.kind==DetailKind::Rock) {
             const bool casts=distance<clamp(22+72*object.radius,32.,145.);
-            appendStoneMesh(object,site.base,up,local(east(object.up)),stoneLod(object.radius,distance),site.snowDepth,
+            const auto lod=distance<22 ? StoneLod::Near : stoneLod(object.radius,distance);
+            appendStoneMesh(object,site.base,up,local(east(object.up)),lod,site.snowDepth,
                             result.stones,casts ? &result.casters : nullptr,site.supportNormal);
             ++result.objects;
             continue;
@@ -448,6 +449,16 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
                 const auto aGround=a-localUp*at(ix,iy).snow,dGround=d-localUp*at(ix+1,iy+1).snow;
                 site.supportNormal=normalized(cross(side.position-localUp*side.snow-aGround,dGround-aGround));
                 if(dot(site.supportNormal,localUp)<0) site.supportNormal=-site.supportNormal;
+                // Within walking range both the visible shell and the walker use
+                // the same fixed bed sample, independent of terrain LOD and snow.
+                if(distance<64) {
+                    const auto bed=stoneFoundation(world,&water,object);
+                    const auto relative=object.up*(radius+bed.elevation)-mesh.anchor*radius;
+                    const auto local=[&](Vec3 p){return Vec3{dot(p,mesh.east),dot(p,mesh.anchor),dot(p,mesh.north)};};
+                    const double weight=1-smoothstep(40.,64.,distance);
+                    site.base=site.base*(1-weight)+local(relative)*weight;
+                    site.supportNormal=normalized(site.supportNormal*(1-weight)+local(bed.normal)*weight);
+                }
             }
             if(object.kind==DetailKind::Tree && distance>=treeModelRange(tree)) proxies.push_back({object,1,1});
             else mesh.plants.push_back(site);

@@ -176,7 +176,7 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     const double wave=activity_*std::sin(tau*phase_),bounce=activity_*.019*std::cos(2*tau*phase_);
     // Follow the weight-bearing layer, including the local terrain mesh offset.
     const double support=grounded ? clamp(dot(surface(base).support-base,up),-.20,.18) : 0;
-    pose.pelvis={-.017*wave,.995+bounce+support,.104};
+    pose.pelvis={-.017*wave,.995+bounce+support+frame.stepOffset,.104};
     for(int i=0;i<2;++i) {
         const double side=i ? 1. : -1.;
         auto& b=pose.boots[i];

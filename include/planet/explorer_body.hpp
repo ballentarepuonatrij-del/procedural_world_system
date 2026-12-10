@@ -12,6 +12,7 @@ struct BodyFrame {
     bool grounded=true,swimming=false,flying=false;
     Vec3 swimDrive{}; // Intentional propulsion in world metres per second, excluding the current.
     double waterDepth=4;
+    double stepOffset=0; // Torso follows the eyes through a change in footing.
 };
 struct BodyContact {
     Vec3 support;

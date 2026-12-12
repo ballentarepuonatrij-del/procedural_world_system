@@ -59,7 +59,11 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     if(!initialized_ || length(base-lastBase_)>3.) {
         initialized_=true;lastBase_=base;forward_=look;plantBoth();supported_=grounded;
         handHeading_=look;handPitch_=frame.lookPitch;verticalLag_=0;
-        handLift_=liftSpeed_=handTime_=0;
+        liftSpeed_=handTime_=0;
+        // Restore a held pose after rebuilding the view (e.g. leaving the globe).
+        swordSpeed_=0;
+        swordPhase_=frame.hands==HandMode::Sword && !frame.swimming ? 1. : 0.;
+        handLift_=swordPhase_;
         inWater_=frame.swimming ? 1. : 0.;crawl_=swimPitch_=swimPhase_=0;
     }
     if(grounded!=supported_) {plantBoth();supported_=grounded;lastBase_=base;}
@@ -68,7 +72,18 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     const double verticalSpeed=dt>1e-8 ? clamp(dot(base-lastBase_,up)/dt,-5.,5.) : 0.;
     // A critically damped reach can reverse at any point without restarting
     // the gesture. Use real frame time even when the planet clock is sped up.
-    const double targetLift=frame.handsRaised && !frame.swimming ? 1. : 0.;
+    const bool drawing=frame.hands==HandMode::Sword && !frame.swimming;
+    // A single reversible timeline keeps blade and case aligned even when
+    // switching selections halfway through a gesture.
+    const double speedGoal=drawing ? .71 : frame.swimming ? -2.5 : -.76;
+    const double acceleration=1-std::exp(-24*dt);
+    swordPhase_=clamp(swordPhase_+speedGoal*dt+(swordSpeed_-speedGoal)*acceleration/24,0.,1.);
+    swordSpeed_+=(speedGoal-swordSpeed_)*acceleration;
+    if(swordPhase_==0 || swordPhase_==1) swordSpeed_=0;
+    // Reach from the current stance, and finish returning the sword before
+    // lowering the arms. The selection can change while the hands are busy.
+    const bool open=frame.hands==HandMode::Empty || (drawing && handLift_>=.5);
+    const double targetLift=!frame.swimming && (open || swordPhase_>=.32) ? 1. : 0.;
     const double liftError=handLift_-targetLift;
     constexpr double rate=10.5;
     const double drag=liftSpeed_+rate*liftError,decay=std::exp(-rate*dt);
@@ -230,15 +245,16 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     poseArms(pose,frame,wave,bounce);
     if(inWater_>0) poseSwimmer(pose,grounded);
     poseHands(pose);
+    poseSword(pose,frame,wave);
     return pose;
 }
 
 namespace {
 struct HandView {
     Vec3 right,up,forward;
-    HandView(const ExplorerPose& pose,Vec3 heading,double pitch) {
+    HandView(const ExplorerPose& pose,Vec3 heading,double pitch,double weight=1) {
         const auto lateral=cross(pose.forward,pose.up);
-        const double yaw=clamp(std::atan2(dot(heading,lateral),dot(heading,pose.forward)),-radians(19),radians(19));
+        const double yaw=weight*clamp(std::atan2(dot(heading,lateral),dot(heading,pose.forward)),-radians(19),radians(19));
         right={std::cos(yaw),0,std::sin(yaw)};
         forward=rotate({std::sin(yaw),0,-std::cos(yaw)},right,pitch);
         up=cross(right,forward);
@@ -303,6 +319,82 @@ void ExplorerGait::poseHands(ExplorerPose& p) const {
             const double flex=.11*std::sin(2.9*handTime_+side*.77-j*.64)+.09*relax;
             hand.curl[j]=mix(relaxed[j],.19,inWater_)+lift*(ready[j]-relaxed[j]+flex);
         }
+    }
+}
+
+void ExplorerGait::poseSword(ExplorerPose& p,const BodyFrame& frame,double wave) const {
+    const auto blend=[](Vec3 a,Vec3 b,double t){return a+(b-a)*t;};
+    const double phase=swordPhase_;
+    const double reach=smoothstep(.01,.29,phase),slide=smoothstep(SwordPose::leaveCase,SwordPose::clearCase,phase);
+    const double free=smoothstep(SwordPose::clearCase,1.,phase);
+    const double brace=smoothstep(0.,.28,phase)*(1-smoothstep(.69,.97,phase));
+    auto& gear=p.gear;gear.phase=phase;
+    const auto back=cross(p.torsoRight,p.torsoUp);
+    const auto local=[&](Vec3 v){return p.torsoRight*v.x+p.torsoUp*v.y+back*v.z;};
+    const auto mouth=p.pelvis+local({-.202,.106,-.136})+Vec3{.008,.015,-.061}*brace;
+    const auto axis=normalized(blend(local({-.065,-.80,.60+.052*wave}),{-.63,-.47,.62},brace));
+    const auto along=normalized(tangent(local({-.92,-.24,-.57}),axis));
+    const auto dorsal=cross(along,axis);
+    gear.scabbard={mouth,axis,normalized(dorsal+along*.32)};
+    gear.sword=gear.scabbard;
+    if(phase==0) return;
+
+    // The free hand steadies the case. The other hand follows the grip.
+    // Blend wrists first and solve both elbows afterwards, preserving lengths.
+    const auto place=[&](int i,Vec3 shoulder,Vec3 target,Vec3 pole,Vec3 forward,Vec3 top,double weight,double closed) {
+        if(weight==0) return;
+        const double bend=4*weight*(1-weight);
+        auto& hand=p.hands[i];
+        hand.forward=normalized(blend(hand.forward,forward,weight)+Vec3{0,0,-.55*bend});
+        const auto roll=blend(hand.dorsal,top,weight)+(i ? Vec3{0,.54,-.45} : Vec3{-.65,.32,0})*bend;
+        hand.dorsal=normalized(tangent(roll,hand.forward));
+        hand.grip=closed;
+        hand.spread*=1-closed;
+        p.shoulder[i]=blend(p.shoulder[i],shoulder,weight);
+        const auto path=blend(p.wrist[i],target,weight)+Vec3{i ? .055 : -.043,.045,-.118}*bend;
+        p.wrist[i]=towards(p.shoulder[i],path,.573);
+        p.elbow[i]=joint(p.shoulder[i],p.wrist[i],blend({i ? .57 : -.57,-1,.65},pole,weight),.305,.272);
+    };
+    const double step=frame.stepOffset;
+    const HandView look(p,handHeading_,handPitch_);
+    if(free>0) {
+        const auto target=p.wrist[0]+(look.right*(-.035)+look.up*(-.043))*free;
+        p.wrist[0]=towards(p.shoulder[0],target,.57);
+        p.elbow[0]=joint(p.shoulder[0],p.wrist[0],{-.57,-1,.65},.305,.272);
+        for(auto& curl:p.hands[0].curl) curl+=.42*free;
+        p.hands[0].spread*=1-.34*free;
+    }
+    const auto left=normalized(tangent({.10,-.33,-1},axis));
+    const auto outer=cross(left,axis);
+    place(0,{-.218,1.43+step,.10},mouth+axis*.064-left*.074+outer*.047,
+          {-.86,-.70,.5},left,outer,brace,smoothstep(.16,.28,phase)*(1-smoothstep(.67,.83,phase)));
+
+    // Keep the tip on the centre line until clear. The arc turns in front
+    // of the body before the wrist starts following the gaze.
+    const double gaze=smoothstep(.75,1.,phase);
+    const HandView view(p,handHeading_,handPitch_*gaze,gaze);
+    const auto facing=[&](Vec3 v){return view.right*v.x+view.up*v.y-view.forward*v.z;};
+    const double breath=std::sin(handTime_*1.62),drift=std::sin(handTime_*2.12+.87);
+    const double run=activity_*smoothstep(2.5,7.5,speed_);
+    const double down=smoothstep(.10,1.30,-handPitch_);
+    const Vec3 lifted{.06+.033*drift+.05*wave,.87+.028*breath,-.47+.042*wave-.10*run+.23*down};
+    const auto turned=normalized(blend({-.63,-.47,.62},lifted,free)+Vec3{-.52,.02,-.48}*(4*free*(1-free)));
+    const auto direction=free>0 ? facing(turned) : axis;
+    const auto roll=blend(dorsal,{1,-.28+.09*drift+.07*wave,-.87},free)+Vec3{0,2.4*free*(1-free),0};
+    const auto top=normalized(tangent(facing(roll),direction));
+    const auto fingers=cross(direction,top);
+    const auto grip=mouth-axis*(SwordPose::handleOffset+slide*(SwordPose::extent+.035));
+    const auto start=grip-fingers*.073+top*.032;
+    const auto held=p.wrist[1]+view.right*.041+view.up*(.008-.015*run-.048*down)+view.forward*.008;
+    const auto wrist=blend(start,held,free)+Vec3{.098,.06,-.049}*(4*free*(1-free));
+    const auto shoulder=blend({.141,1.422+step,.015},{.214,1.465+step,.022},slide);
+    const auto pole=blend({.88,-.83,.31},{.95,.35,-.87},down*free);
+    place(1,blend(shoulder,p.shoulder[1],free),wrist,blend({.78,-.43,-1},pole,slide),
+          fingers,top,reach,smoothstep(.22,SwordPose::leaveCase,phase));
+    gear.sword.origin=grip+axis*SwordPose::handleOffset;
+    if(free>0) {
+        const auto handle=p.wrist[1]+fingers*.073-top*.032;
+        gear.sword={handle+direction*SwordPose::handleOffset,direction,normalized(top+fingers*mix(.32,-.53,free))};
     }
 }
 } // namespace planet

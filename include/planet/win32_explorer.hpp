@@ -22,6 +22,7 @@ private:
     std::array<double,16> matrix_{};
     std::vector<BodyFace> faces_;
     std::vector<Vertex> vertices_;
+    std::size_t bronzeStart_=0;
     std::vector<std::array<float,4>> transmitted_;
     std::vector<Triangle> casters_;
     std::vector<std::array<float,3>> shadowVertices_;

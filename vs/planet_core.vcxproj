@@ -72,6 +72,7 @@
     <ClCompile Include="..\src\state.cpp" />
     <ClCompile Include="..\src\surface_detail.cpp" />
     <ClCompile Include="..\src\swim_pose.cpp" />
+    <ClCompile Include="..\src\sword_mesh.cpp" />
     <ClCompile Include="..\src\terrain_horizon.cpp" />
     <ClCompile Include="..\src\terrain_mesh.cpp" />
     <ClCompile Include="..\src\tree_impostors.cpp" />

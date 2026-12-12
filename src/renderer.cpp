@@ -969,7 +969,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             return BodyContact{origin+east_*p.x+anchor_*y+north_*p.z,sink};
         };
         explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),
-            explorer.flying,explorer.swimDrive(),liquid.depth,explorer.stepViewOffset(),explorer.pitch(),view.handsRaised},
+            explorer.flying,explorer.swimDrive(),liquid.depth,explorer.stepViewOffset(),explorer.pitch(),view.hands},
             view.frameSeconds,floorAt,origin,east_,north_,anchor_,keyLight_.direction,castShadows && !explorer.underground());
         if(!explorer.underground() || !caveCount_) explorerPainter_.draw();
         prepareFauna(world,explorer,simulation.fauna,castShadows,keyLight_.direction);
@@ -1799,7 +1799,7 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(w-340,h-229,explorer.flying ? "FLIGHT / "+fixed(explorer.flightSpeed,0)+" m/s" : (explorer.swimming() ? "SWIM / 1.6 m/s + CURRENT" : "WALK / 2.5 m/s"),mint);
         text(w-340,h-206,"LEFT SHIFT faster   SPACE jump / up",white);
         text(w-340,h-185,!view.globe && explorer.handsFree() ?
-            (view.handsRaised ? "F lower hands    LEFT ALT dive" : "F raise hands    LEFT ALT dive") : "LEFT ALT dive / descend",white);
+            (view.hands==HandMode::Lowered ? "1 hands   2 sword   F raise" : "1 hands   2 sword   F lower") : "LEFT ALT dive / descend",white);
         text(w-340,h-164,"F2 slower   F3 faster   F4 flight",white);
         text(w-340,h-143,"F5 quick save   F9 quick load",white);
         text(w-340,h-122,"L headlamp   K shaft line",white);

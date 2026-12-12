@@ -446,7 +446,7 @@ public:
             }
             const auto navigationStart=Clock::now();
             explorer_.update(world_,input,view_.globe ? 0 : dt,&simulation_.water,&simulation_.motion,&simulation_.flora,modelDt>0);
-            if(!explorer_.handsFree()) view_.handsRaised=false;
+            if(!explorer_.handsFree()) view_.hands=HandMode::Lowered;
             const auto simulationStart=Clock::now();
             simulation_.water.snow.setObserved(!view_.globe && !explorer_.underground() &&
                 explorer_.altitude()-world_.surface(explorer_.up())<350 && (!explorer_.flying || explorer_.flightSpeed<2000));
@@ -535,6 +535,7 @@ public:
                 << "\nbody_triangles=" << renderer_->explorerPainter().triangles() << "\nbody_shadow_triangles=" << renderer_->explorerPainter().shadowTriangles()
                 << "\nbody_crawl=" << renderer_->explorerPainter().pose().crawl
                 << "\nhand_lift=" << renderer_->explorerPainter().pose().handLift
+                << "\nsword_phase=" << renderer_->explorerPainter().pose().gear.phase
                 << "\nbody_left_planted=" << renderer_->explorerPainter().pose().boots[0].planted << "\nbody_right_planted=" << renderer_->explorerPainter().pose().boots[1].planted
                 << "\ndetail_objects=" << renderer_->detailCount()
                 << "\ndistant_trees=" << renderer_->distantTreeCount() << "\nhorizon_triangles=" << renderer_->horizonTriangles() << "\ndistant_clouds=" << renderer_->distantCloudCount()
@@ -705,7 +706,7 @@ private:
         restoreSession(*next,slot);
     }
     void restoreSession(const LoadedState& loaded,unsigned slot) {
-        view_.handsRaised=false;
+        view_.hands=HandMode::Lowered;
         const auto& state=loaded.session;view_.seconds=state.seconds;view_.timeScale=state.timeScale;view_.phenomenonEpoch=state.phenomenonEpoch;
         view_.paused=state.paused;view_.globe=state.globe;view_.help=state.help;view_.headlamp=state.headlamp;
         view_.windTracers=state.windTracers;view_.waterTracers=state.waterTracers;view_.floraInfo=state.floraInfo;view_.faunaInfo=state.faunaInfo;
@@ -1085,8 +1086,12 @@ private:
             if(recapture && !view_.globe) captureMouse(true);
             break;
         }
-        case 'F':
-            if(!view_.globe && explorer_.handsFree()) view_.handsRaised=!view_.handsRaised;
+        case '1':case '2':case 'F':
+            if(!view_.globe && explorer_.handsFree()) {
+                if(key=='2') view_.hands=HandMode::Sword;
+                else if(key=='1' || view_.hands==HandMode::Lowered) view_.hands=HandMode::Empty;
+                else view_.hands=HandMode::Lowered;
+            }
             break;
         case 'H':view_.help=!view_.help;break;
         case 'L':view_.headlamp=!view_.headlamp;break;

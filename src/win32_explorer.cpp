@@ -9,10 +9,14 @@ bool sameGeometry(const ExplorerPose& a,const ExplorerPose& b) {
     if(!a.visible || !b.visible) return false;
     const auto coincides=[](Vec3 x,Vec3 y){const auto d=x-y;return dot(d,d)<1e-12;};
     if(!coincides(a.torsoRight,b.torsoRight) || !coincides(a.torsoUp,b.torsoUp)) return false;
+    const auto sameFrame=[&](const PropFrame& x,const PropFrame& y) {
+        return coincides(x.origin,y.origin) && coincides(x.axis,y.axis) && coincides(x.across,y.across);
+    };
+    if(!sameFrame(a.gear.sword,b.gear.sword) || !sameFrame(a.gear.scabbard,b.gear.scabbard)) return false;
     for(int i=0;i<2;++i) {
         const auto& hand=a.hands[i];const auto& other=b.hands[i];
         if(!coincides(hand.forward,other.forward) || !coincides(hand.dorsal,other.dorsal) ||
-           hand.curl!=other.curl || hand.spread!=other.spread) return false;
+           hand.curl!=other.curl || hand.spread!=other.spread || hand.grip!=other.grip) return false;
         const auto& f=a.boots[i];const auto& g=b.boots[i];
         if(!coincides(a.knee[i],b.knee[i]) || !coincides(a.hip[i],b.hip[i]) || !coincides(a.shoulder[i],b.shoulder[i]) ||
            !coincides(a.elbow[i],b.elbow[i]) || !coincides(a.wrist[i],b.wrist[i]) ||
@@ -36,9 +40,11 @@ void ExplorerPainter::prepare(const BodyFrame& frame,double seconds,const BodySu
     if(changed) {
         makeExplorerMesh(pose_,faces_);vertices_.clear();casters_.clear();
         vertices_.reserve(3*faces_.size());casters_.reserve(faces_.size());
+        bronzeStart_=0;
         for(const auto& f:faces_) {
             const auto& v=f.vertices;casters_.push_back({v[0].point,v[1].point,v[2].point});
             if(f.head) continue;
+            if(f.material!=BodyMaterial::Bronze) bronzeStart_+=3;
             for(const auto& point:v) {
                 const auto p=point.point,n=point.normal;
                 vertices_.push_back({f.color.r,f.color.g,f.color.b,1,static_cast<float>(n.x),static_cast<float>(n.y),static_cast<float>(n.z),
@@ -66,7 +72,17 @@ void ExplorerPainter::drawWithColors(const std::array<float,4>* colors) const {
     glEnable(GL_COLOR_MATERIAL);glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);
     glInterleavedArrays(GL_C4F_N3F_V3F,sizeof(Vertex),vertices_.data());
     if(colors) glColorPointer(4,GL_FLOAT,0,colors);
-    glDrawArrays(GL_TRIANGLES,0,static_cast<GLsizei>(vertices_.size()));
+    glDrawArrays(GL_TRIANGLES,0,static_cast<GLsizei>(bronzeStart_));
+    // Only the last batch is metal. Use the current daylight for the moving
+    // highlight so it also vanishes in the shadow pass and fades at night.
+    GLfloat daylight[4];
+    glGetLightfv(GL_LIGHT0,GL_DIFFUSE,daylight);
+    glLightfv(GL_LIGHT0,GL_SPECULAR,daylight);
+    glLightModeli(GL_LIGHT_MODEL_LOCAL_VIEWER,GL_TRUE);
+    constexpr GLfloat gold[]{.86f,.64f,.36f,1.f};
+    glMaterialfv(GL_FRONT_AND_BACK,GL_SPECULAR,gold);
+    glMaterialf(GL_FRONT_AND_BACK,GL_SHININESS,32);
+    glDrawArrays(GL_TRIANGLES,static_cast<GLint>(bronzeStart_),static_cast<GLsizei>(vertices_.size()-bronzeStart_));
     glPopMatrix();glPopClientAttrib();glPopAttrib();
 }
 // The water pass uses the bottom as the optical endpoint. At pixels whose

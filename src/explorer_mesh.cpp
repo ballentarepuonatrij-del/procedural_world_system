@@ -75,21 +75,28 @@ std::array<Vec3,N> section(Vec3 center,Vec3 axis,Vec3 dorsal,double width,double
     return ring;
 }
 void digit(std::vector<BodyFace>& mesh,Vec3 root,Vec3 base,Vec3 direction,Vec3 dorsal,
-           double length,double radius,double curl) {
+           double length,double radius,double curl,double grip=0) {
     const auto across=normalized(cross(direction,dorsal));
     const auto back=cross(across,direction);
-    const auto bend=[&](double t) {return direction*std::cos(t*curl)-back*std::sin(t*curl);};
-    const auto proximal=bend(.32),middle=bend(.76),distal=bend(1.);
-    const auto pip=base+proximal*(length*.44),dip=pip+middle*(length*.31),tip=dip+distal*(length*.25);
+    const auto bend=[&](double t,double closed) {
+        const double a=mix(t*curl,closed,grip);
+        return direction*std::cos(a)-back*std::sin(a);
+    };
+    const auto proximal=bend(.32,1.68),middle=bend(.76,2.50),distal=bend(1.,3.47);
+    // The open fingers start in a shallow arch. In a closed pose the
+    // knuckles roll forward and each fingertip settles against the palm.
+    const auto pip=base+proximal*mix(length*.44,.042,grip);
+    const auto dip=pip+middle*mix(length*.31,.029,grip);
+    const auto tip=dip+distal*mix(length*.25,.021,grip);
     constexpr std::size_t segments=8;
     const auto ring=[&](Vec3 p,Vec3 axis,double scale) {
         return section<segments>(p,axis,cross(across,axis),radius*scale,.94*radius*scale);
     };
     const auto first=mesh.size();
     // Bury the end cap inside the palm even when the finger is tightly flexed.
-    loft(mesh,std::array{ring(root,direction,.78),ring(base,proximal,1.07),
-        ring(base+(pip-base)*.73,proximal,.92),ring(pip,bend(.54),.98),
-        ring(pip+(dip-pip)*.63,middle,.84),ring(dip,bend(.88),.87),
+    loft(mesh,std::array{ring(root,direction,.78),ring(base,bend(.32,.93),1.07),
+        ring(base+(pip-base)*.73,proximal,.92),ring(pip,bend(.54,2.09),.98),
+        ring(pip+(dip-pip)*.63,middle,.84),ring(dip,bend(.88,2.99),.87),
         ring(dip+(tip-dip)*.20,distal,.84),ring(dip+(tip-dip)*.66,distal,.82),
         ring(dip+(tip-dip)*.90,distal,.63),ring(tip,distal,.31)},
         std::array{knuckle,skin,skin,knuckle,skin,skin,skin,skin,skin});
@@ -136,19 +143,20 @@ void hand(std::vector<BodyFace>& mesh,const ExplorerPose& p,int i) {
     for(std::size_t j=0;j<fingers.size();++j) {
         const auto& f=fingers[j];
         const auto axis=normalized(forward+thumbSide*(f.splay*pose.spread));
-        digit(mesh,at(f.along-.027,f.across*.84,0),at(f.along,f.across,f.height),axis,back,
-              f.length,f.radius,pose.curl[j+1]);
+        const auto base=at(mix(f.along,.103,pose.grip),f.across,mix(f.height,.001,pose.grip));
+        digit(mesh,at(f.along-.027,f.across*.84,0),base,axis,back,
+              f.length,f.radius,pose.curl[j+1],pose.grip);
     }
     // The fleshy heel of the thumb sits on the palm side of the wrist.
-    const auto thumbDirection=normalized(forward*.89+thumbSide*(.24+.51*pose.spread)-back*.34);
+    const auto thumbDirection=normalized(forward*(.89-.42*pose.grip)+thumbSide*(.24+.51*pose.spread)-back*(.34+pose.grip*.96));
     const auto thumbBack=normalized(thumbSide-forward*.5+back*.39);
-    const auto joint=at(.055,.032+.013*pose.spread,-.014);
+    const auto joint=at(.055,.032+.013*pose.spread+.006*pose.grip,-.014-.012*pose.grip);
     loft(mesh,std::array{section<10>(at(.010,.015,-.006),forward,back,.014,.011),
         section<10>(at(.037,.024,-.009),forward,back,.022,.017),
         section<10>(joint-thumbSide*.006,normalized(forward+thumbDirection),back,.020,.015),
         section<10>(joint+thumbDirection*.014,thumbDirection,back,.011,.010)},
         std::array{skin,skin,skin});
-    digit(mesh,at(.037,.027,-.010),joint,thumbDirection,thumbBack,.064,.013,pose.curl[0]);
+    digit(mesh,at(.037,.027,-.010),joint,thumbDirection,thumbBack,.064,.013,mix(pose.curl[0],1.56,pose.grip));
 }
 void boot(std::vector<BodyFace>& mesh,const BootPose& b) {
     const auto ring=[&](double y,double width,double heel,double toe,double lift) {
@@ -165,7 +173,7 @@ void boot(std::vector<BodyFace>& mesh,const BootPose& b) {
 }
 }
 void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
-    mesh.clear();if(!p.visible) return;mesh.reserve(3900);
+    mesh.clear();if(!p.visible) return;mesh.reserve(6600);
     const auto hip=p.pelvis,chest=(p.shoulder[0]+p.shoulder[1])*.5;
     const auto back=cross(p.torsoRight,p.torsoUp);
     const auto attached=[&](Vec3 anchor,auto ring) {
@@ -192,11 +200,18 @@ void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
         boot(mesh,p.boots[i]);
         const auto s=p.shoulder[i],e=p.elbow[i],w=p.wrist[i];
         const auto fore=normalized(e-w),arm=normalized(s-e),elbow=normalized(fore+arm);
-        loft(mesh,std::array{oval(w-fore*.006,.041,.039,fore),oval(w+fore*.006,.043,.042,fore),
-            oval(w+fore*.046,.046,.045,fore),oval(w+fore*.057,.055,.056,fore),
-            oval(w+fore*.083,.056,.058,fore),oval(w+(e-w)*.60,.066,.068,fore),oval(e,.073,.074,elbow),
-            oval(e+(s-e)*.62,.079,.083,arm),oval(s-arm*.017,.078,.084,arm),oval(s+arm*.032,.049,.058,arm)},
-            std::array{rib,rib,rib,jacket,jacket,jacket,jacket,jacket,jacket});
+        // All sleeve sections share the elbow hinge. Using the world X axis
+        // here would twist the sleeve when the arm crosses the chest.
+        const auto hinge=normalized(cross(fore,arm));
+        const auto sleeve=[&](Vec3 center,double width,double depth,Vec3 axis) {
+            return section<12>(center,axis,cross(hinge,axis),width,depth);
+        };
+        loft(mesh,std::array{sleeve(w-fore*.006,.041,.039,fore),sleeve(w+fore*.006,.043,.042,fore),
+            sleeve(w+fore*.046,.046,.045,fore),sleeve(w+fore*.057,.055,.056,fore),
+            sleeve(w+fore*.083,.056,.058,fore),sleeve(e-fore*.096,.068,.068,fore),
+            sleeve(e+(arm-fore)*.014,.074,.079,elbow),sleeve(e+arm*.098,.076,.077,arm),
+            sleeve(e+(s-e)*.62,.079,.083,arm),sleeve(s-arm*.017,.078,.084,arm),sleeve(s+arm*.032,.049,.058,arm)},
+            std::array{rib,rib,rib,jacket,jacket,jacket,jacket,jacket,jacket,jacket});
         hand(mesh,p,i);
     }
     // A complete neck and head cast the explorer's shadow in first person.
@@ -205,5 +220,6 @@ void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
         head(.165,-.059,.073,.096),head(.247,-.048,.092,.115),head(.330,-.037,.095,.111),
         head(.388,-.031,.080,.091),head(.416,-.029,.047,.054)},
         std::array{skin,skin,skin,skin,skin,skin},true);
+    appendSwordMesh(p,mesh);
 }
 }

@@ -201,7 +201,7 @@ void registerExplorerBodyTests() {
             const auto rest=gait.update(f,0,floor);
             auto last=rest;std::vector<ExplorerPose> samples;
             for(int k=0;k<3*hz;++k) {
-                f.handsRaised=k<hz/5 || (k>=hz/3 && k<hz*3/2);
+                f.hands=k<hz/5 || (k>=hz/3 && k<hz*3/2) ? HandMode::Empty : HandMode::Lowered;
                 const auto p=gait.update(f,1./hz,floor);
                 require(p.handLift>=0 && p.handLift<=1,"Reach stays bounded through reversals");
                 for(int i=0;i<2;++i) {
@@ -225,7 +225,7 @@ void registerExplorerBodyTests() {
     test("explorer_body","Raised hands breathe, articulate independently and follow the gaze with some lag",[] {
         ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
         const BodySurface floor=[](Vec3 p){p.y=0;return p;};
-        f.handsRaised=true;ExplorerPose p;
+        f.hands=HandMode::Empty;ExplorerPose p;
         for(int k=0;k<90;++k) p=gait.update(f,1./60,floor);
         const auto start=p;
         for(int k=0;k<45;++k) p=gait.update(f,1./60,floor);
@@ -254,12 +254,12 @@ void registerExplorerBodyTests() {
             const auto eye=f.eye+f.forward*headLean(f.lookPitch);
             const auto look=rotate(f.forward,{1,0,0},f.lookPitch),up=cross({1,0,0},look);
             for(bool raised:{true,false}) {
-                f.handsRaised=raised;ExplorerPose p;
+                f.hands=raised ? HandMode::Empty : HandMode::Lowered;ExplorerPose p;
                 for(int k=0;k<90;++k) p=gait.update(f,1./60,floor);
                 makeExplorerMesh(p,mesh);
                 bool visible[2]{};
                 for(const auto& face:mesh) {
-                    if(face.head || face.color.r<.5f) continue; // Bare hands, excluding clothing and boots.
+                    if(face.head || face.material!=BodyMaterial::Ordinary || face.color.r<.5f) continue; // Bare hands, excluding clothing and boots.
                     for(const auto& v:face.vertices) {
                         near(length(v.normal),1,1e-7,"Each finger has a unit normal");
                         const auto delta=v.point-eye;
@@ -274,17 +274,111 @@ void registerExplorerBodyTests() {
             }
         }
     });
+    test("explorer_body","Reversing a selection keeps the sword on the axis of the scabbard until clear",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        const auto exercise=[&](int hz) {
+            ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+            f.lookPitch=radians(-79);
+            auto previous=gait.update(f,0,floor);std::vector<double> phases;
+            int leaving=0,returning=0;
+            for(int k=0;k<5*hz;++k) {
+                f.hands=k<hz*4/5 || (k>=hz*11/10 && k<3*hz) ? HandMode::Sword : HandMode::Empty;
+                const auto p=gait.update(f,1./hz,floor);
+                const auto& g=p.gear;const auto& blade=g.sword;
+                if((k+1)%(hz/30)==0) phases.push_back(g.phase);
+                if(g.phase<=SwordPose::clearCase) {
+                    const auto delta=blade.origin-g.scabbard.origin;
+                    near(length(cross(delta,g.scabbard.axis)),0,1e-7,"No lateral separation inside the case");
+                    near(dot(blade.across,g.scabbard.across),1,1e-7,"No twist inside the case");
+                    if(g.phase<=SwordPose::leaveCase) near(length(delta),0,1e-7,"Fully seated before the fingers open");
+                    else {
+                        require(p.hands[0].grip>.98 && p.hands[1].grip>.98,"Both hands make contact before the slide");
+                        if(g.phase>previous.gear.phase) ++leaving;else ++returning;
+                    }
+                }
+                if(g.phase>=SwordPose::leaveCase) {
+                    const auto palm=p.wrist[1]+p.hands[1].forward*.073-p.hands[1].dorsal*.032;
+                    near(length(palm-blade.at(-SwordPose::handleOffset)),0,1e-6,"No sliding through the palm");
+                }
+                require(length(blade.at(SwordPose::extent)-previous.gear.sword.at(SwordPose::extent))*hz<6.,
+                        "The tip follows a continuous path in both directions");
+                previous=p;
+            }
+            require(leaving>hz/3 && returning>hz/3,"Both directions travel through the scabbard");
+            require(phases[23]>phases[32] && phases[85]==1 && phases.back()==0,"Partial reversal and both endpoints");
+            require(previous.handLift==1 && previous.hands[1].grip==0,"Selection 1 leaves the hands open");
+            return phases;
+        };
+        const auto slow=exercise(30),fast=exercise(120);
+        for(std::size_t i=0;i<slow.size();++i) near(slow[i],fast[i],1e-6,"The gesture follows elapsed time");
+    });
+    test("explorer_body","Held sword follows the wrist through breathing, gait and changes of pitch",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        for(double degreesPitch:{-88.,-40.,0.,45.,88.}) {
+            ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+            f.lookPitch=radians(degreesPitch);f.hands=HandMode::Sword;
+            const auto eye=Vec3{0,Explorer::eyeHeight,-headLean(f.lookPitch)};
+            const auto look=rotate(f.forward,{1,0,0},f.lookPitch),up=cross({1,0,0},look);
+            const auto start=gait.update(f,0,floor).gear.sword.at(SwordPose::extent);
+            double movement=0;
+            for(int k=0;k<240;++k) {
+                if(k>=120) f.eye+=f.forward*((k<180 ? 2.5 : 8.)/60);
+                const auto p=gait.update(f,1./60,floor);const auto& sword=p.gear.sword;
+                const auto tip=sword.at(SwordPose::extent);
+                if(k<120) movement=std::max(movement,length(tip-start));
+                const auto ray=tip-eye;const double half=dot(ray,look)*std::tan(radians(36));
+                require(ray.x>.15*half && ray.x<1.55*half && std::abs(dot(ray,up))<half,"Visible tip beside the centre");
+                near(dot(sword.axis,sword.across),0,1e-7,"Rigid prop frame");
+                near(length(sword.normal()),1,1e-7,"No scaling as the wrist turns");
+                near(length(p.wrist[1]-p.elbow[1]),.272,1e-7,"Constant forearm length while holding");
+                near(length(p.elbow[1]-p.shoulder[1]),.305,1e-7,"Constant upper arm length while holding");
+            }
+            require(movement>.006 && movement<.10,"Subtle motion while standing still");
+        }
+    });
+    test("explorer_body","Costume meshes follow stowing, immersion and flight",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+        std::vector<BodyFace> mesh;
+        const auto sample=[&] {
+            ExplorerPose p;
+            for(int k=0;k<135;++k) p=gait.update(f,1./60,floor);
+            makeExplorerMesh(p,mesh);
+            bool metal=false;
+            for(const auto& face:mesh) {
+                if(face.material==BodyMaterial::Bronze) metal=true;
+                else require(!metal,"Bronze is the last drawing batch");
+                if(face.material==BodyMaterial::Ordinary) continue;
+                const auto& v=face.vertices;
+                require(dot(cross(v[1].point-v[0].point,v[2].point-v[0].point),v[0].normal)>1e-11,
+                        "Prop normals and triangle winding agree");
+            }
+            require(metal==p.visible,"Equipment follows body visibility");
+            return p;
+        };
+        const auto start=sample();const auto seated=mesh.size();
+        f.hands=HandMode::Sword;const auto active=sample();
+        require(active.gear.phase==1 && mesh.size()>seated,"Blade emerges from the visible scabbard");
+        f.hands=HandMode::Lowered;const auto down=sample();
+        near(length(down.gear.sword.origin-start.gear.sword.origin),0,1e-6,"The sword returns to the belt");
+        require(mesh.size()==seated && down.handLift==0,"Lowering frees the view");
+        f.hands=HandMode::Sword;sample();
+        f.swimming=true;f.grounded=false;f.swimDrive=f.forward*1.6;
+        const auto swimmer=sample();
+        require(swimmer.gear.phase==0 && swimmer.hands[1].grip==0 && swimmer.crawl>.95,"Swimming frees both hands");
+        f.flying=true;sample();require(mesh.empty(),"No floating equipment in flight");
+    });
     test("explorer_body","Swimming and flight take priority over the raised pose",[] {
         const BodySurface floor=[](Vec3 p){p.y=0;return p;};
         ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
-        f.handsRaised=true;ExplorerPose p;
+        f.hands=HandMode::Empty;ExplorerPose p;
         for(int k=0;k<90;++k) p=gait.update(f,1./60,floor);
         f.swimming=true;f.grounded=false;f.swimDrive=f.forward*1.6;
         for(int k=0;k<150;++k) p=gait.update(f,1./60,floor);
         require(p.handLift==0 && p.crawl>.95,"Hands return to the stroke in deep water");
         f.swimming=false;f.flying=true;
         require(!gait.update(f,1./60,floor).visible,"Flight suppresses raised hands");
-        f.flying=false;f.grounded=true;f.handsRaised=false;
+        f.flying=false;f.grounded=true;f.hands=HandMode::Lowered;
         p=gait.update(f,1./60,floor);
         require(p.handLift==0 && p.visible && p.wrist[0].y<1.1,"Landing starts with relaxed arms");
     });

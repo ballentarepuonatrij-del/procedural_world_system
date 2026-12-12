@@ -194,6 +194,100 @@ void registerExplorerBodyTests() {
         near(patch.sample({2,0,1})->snowSink,.14,1e-9,"Patchy snow interpolates within the triangle");
         near(patch.sample({2,-3,1})->snowSink,0,1e-9,"The cave floor does not inherit the snow above");
     });
+    test("explorer_body","Raising, reversing and lowering preserve arm lengths and planted feet",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        const auto gesture=[&](int hz) {
+            ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+            const auto rest=gait.update(f,0,floor);
+            auto last=rest;std::vector<ExplorerPose> samples;
+            for(int k=0;k<3*hz;++k) {
+                f.handsRaised=k<hz/5 || (k>=hz/3 && k<hz*3/2);
+                const auto p=gait.update(f,1./hz,floor);
+                require(p.handLift>=0 && p.handLift<=1,"Reach stays bounded through reversals");
+                for(int i=0;i<2;++i) {
+                    near(length(p.elbow[i]-p.shoulder[i]),.305,1e-7,"Upper arm keeps its length");
+                    near(length(p.wrist[i]-p.elbow[i]),.272,1e-7,"Forearm keeps its length");
+                    near(length(p.boots[i].sole-rest.boots[i].sole),0,1e-8,"Hand motion leaves the feet planted");
+                    require(length(p.wrist[i]-last.wrist[i])*hz<5,"The wrist follows a continuous arc");
+                }
+                if((k+1)%(hz/30)==0) samples.push_back(p);
+                last=p;
+            }
+            require(samples[5].handLift>.5 && samples[9].handLift<samples[5].handLift,"A second press reverses a partial lift");
+            require(samples[44].handLift>.999 && last.handLift==0,"Both endpoints settle");
+            for(int i=0;i<2;++i) near(length(last.wrist[i]-rest.wrist[i]),0,1e-8,"Wrists return to the sides");
+            return samples;
+        };
+        const auto slow=gesture(30),fast=gesture(120);
+        for(std::size_t k=0;k<slow.size();++k) for(int i=0;i<2;++i)
+            near(length(slow[k].wrist[i]-fast[k].wrist[i]),0,1e-6,"Actual time determines the gesture");
+    });
+    test("explorer_body","Raised hands breathe, articulate independently and follow the gaze with some lag",[] {
+        ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        f.handsRaised=true;ExplorerPose p;
+        for(int k=0;k<90;++k) p=gait.update(f,1./60,floor);
+        const auto start=p;
+        for(int k=0;k<45;++k) p=gait.update(f,1./60,floor);
+        for(int i=0;i<2;++i) {
+            const double drift=length(p.wrist[i]-start.wrist[i]);
+            require(drift>.002 && drift<.04,"Breathing moves each wrist slightly at rest");
+            const auto& a=start.hands[i];const auto& b=p.hands[i];
+            require(b.curl[4]>b.curl[1] && std::abs((a.curl[1]-b.curl[1])-(a.curl[4]-b.curl[4]))>.01,
+                    "Index and little finger move by different amounts");
+        }
+        f.lookPitch=radians(35);f.forward=rotate(f.forward,f.up,radians(-24));
+        const auto first=gait.update(f,1./120,floor);
+        for(int k=0;k<70;++k) p=gait.update(f,1./60,floor);
+        for(int i=0;i<2;++i) {
+            const auto target=bodyWorld(p,p.wrist[i]);
+            require(length(target-bodyWorld(first,first.wrist[i]))>.10,"Hands catch up after a sudden turn");
+            require(dot(target-f.eye,f.forward)>.28,"Raised wrists reach in front of the new heading");
+        }
+    });
+    test("explorer_body","Hand geometry clears the centre of the view and lowers out of sight",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        std::vector<BodyFace> mesh;
+        for(double pitch:{-88.,-45.,0.,45.,88.}) {
+            ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+            f.lookPitch=radians(pitch);
+            const auto eye=f.eye+f.forward*headLean(f.lookPitch);
+            const auto look=rotate(f.forward,{1,0,0},f.lookPitch),up=cross({1,0,0},look);
+            for(bool raised:{true,false}) {
+                f.handsRaised=raised;ExplorerPose p;
+                for(int k=0;k<90;++k) p=gait.update(f,1./60,floor);
+                makeExplorerMesh(p,mesh);
+                bool visible[2]{};
+                for(const auto& face:mesh) {
+                    if(face.head || face.color.r<.5f) continue; // Bare hands, excluding clothing and boots.
+                    for(const auto& v:face.vertices) {
+                        near(length(v.normal),1,1e-7,"Each finger has a unit normal");
+                        const auto delta=v.point-eye;
+                        const double depth=dot(delta,look),halfHeight=depth*std::tan(radians(36));
+                        const bool inside=depth>.25 && std::abs(dot(delta,up))<halfHeight && std::abs(delta.x)<halfHeight*1.6;
+                        if(inside) visible[delta.x>0]=true;
+                        if(raised) require(inside && std::abs(delta.x)>.16*halfHeight,"Both hands frame a clear view");
+                    }
+                }
+                if(raised) require(visible[0] && visible[1],"Both hands are visible at every pitch");
+                else if(pitch==0) require(!visible[0] && !visible[1],"Lowered hands clear the forward view");
+            }
+        }
+    });
+    test("explorer_body","Swimming and flight take priority over the raised pose",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+        f.handsRaised=true;ExplorerPose p;
+        for(int k=0;k<90;++k) p=gait.update(f,1./60,floor);
+        f.swimming=true;f.grounded=false;f.swimDrive=f.forward*1.6;
+        for(int k=0;k<150;++k) p=gait.update(f,1./60,floor);
+        require(p.handLift==0 && p.crawl>.95,"Hands return to the stroke in deep water");
+        f.swimming=false;f.flying=true;
+        require(!gait.update(f,1./60,floor).visible,"Flight suppresses raised hands");
+        f.flying=false;f.grounded=true;f.handsRaised=false;
+        p=gait.update(f,1./60,floor);
+        require(p.handLift==0 && p.visible && p.wrist[0].y<1.1,"Landing starts with relaxed arms");
+    });
     test("explorer_body","Sculling and alternating kicks continue under an idle drifting swimmer",[] {
         const Vec3 up{0,1,0},look{0,0,-1};BodyFrame f{{0,1.75,0},up,look,false,true};
         const BodySurface noFloor=[](Vec3)->BodyContact{throw std::runtime_error("Swimming queried ground");};

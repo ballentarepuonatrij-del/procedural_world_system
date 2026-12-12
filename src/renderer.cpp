@@ -24,14 +24,17 @@ namespace {
 // Looking down brings the eyes forward of the shoulders. Keep the foot
 // anchors on the navigation capsule as the head leans within its radius.
 Vec3 surfaceEye(const Explorer& explorer,double radius) {
-    const double reach=explorer.swimming() ? .065 : .225;
-    const double lean=explorer.flying ? 0 : reach*smoothstep(radians(25),radians(82),-explorer.pitch());
+    const double lean=explorer.flying ? 0 : explorer.swimming() ?
+        .065*smoothstep(radians(25),radians(82),-explorer.pitch()) : headLean(explorer.pitch());
     return explorer.up()*(radius+explorer.altitude()+explorer.stepViewOffset())+explorer.horizontalForward()*lean;
 }
 double surfaceNearPlane(const Explorer& explorer,bool submerged) {
     if(submerged || explorer.swimming() || explorer.underground()) return .08;
     if(explorer.flying) return .25;
-    return mix(.25,.075,smoothstep(radians(34),radians(69),-explorer.pitch()));
+    // The sleeves pass close to the eye when reaching overhead.
+    const double pitch=explorer.pitch();
+    return mix(.25,.075,pitch>0 ? smoothstep(0,radians(35),pitch) :
+                                  smoothstep(radians(34),radians(69),-pitch));
 }
 void perspective(double fov,double aspect,double nearPlane,double farPlane) {
     const double top = nearPlane*std::tan(fov/2);
@@ -965,7 +968,8 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             }
             return BodyContact{origin+east_*p.x+anchor_*y+north_*p.z,sink};
         };
-        explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),explorer.flying,explorer.swimDrive(),liquid.depth,explorer.stepViewOffset()},
+        explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),
+            explorer.flying,explorer.swimDrive(),liquid.depth,explorer.stepViewOffset(),explorer.pitch(),view.handsRaised},
             view.frameSeconds,floorAt,origin,east_,north_,anchor_,keyLight_.direction,castShadows && !explorer.underground());
         if(!explorer.underground() || !caveCount_) explorerPainter_.draw();
         prepareFauna(world,explorer,simulation.fauna,castShadows,keyLight_.direction);
@@ -1794,7 +1798,8 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         rect(w-358,h-253,336,186,panel,0.9f);
         text(w-340,h-229,explorer.flying ? "FLIGHT / "+fixed(explorer.flightSpeed,0)+" m/s" : (explorer.swimming() ? "SWIM / 1.6 m/s + CURRENT" : "WALK / 2.5 m/s"),mint);
         text(w-340,h-206,"LEFT SHIFT faster   SPACE jump / up",white);
-        text(w-340,h-185,"LEFT ALT dive / descend",white);
+        text(w-340,h-185,!view.globe && explorer.handsFree() ?
+            (view.handsRaised ? "F lower hands    LEFT ALT dive" : "F raise hands    LEFT ALT dive") : "LEFT ALT dive / descend",white);
         text(w-340,h-164,"F2 slower   F3 faster   F4 flight",white);
         text(w-340,h-143,"F5 quick save   F9 quick load",white);
         text(w-340,h-122,"L headlamp   K shaft line",white);

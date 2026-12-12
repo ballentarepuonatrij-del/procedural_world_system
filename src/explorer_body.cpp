@@ -58,11 +58,31 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     };
     if(!initialized_ || length(base-lastBase_)>3.) {
         initialized_=true;lastBase_=base;forward_=look;plantBoth();supported_=grounded;
+        handHeading_=look;handPitch_=frame.lookPitch;verticalLag_=0;
+        handLift_=liftSpeed_=handTime_=0;
         inWater_=frame.swimming ? 1. : 0.;crawl_=swimPitch_=swimPhase_=0;
     }
     if(grounded!=supported_) {plantBoth();supported_=grounded;lastBase_=base;}
     const double dt=clamp(seconds,0.,.15);
     const auto delta=tangent(base-lastBase_,up);
+    const double verticalSpeed=dt>1e-8 ? clamp(dot(base-lastBase_,up)/dt,-5.,5.) : 0.;
+    // A critically damped reach can reverse at any point without restarting
+    // the gesture. Use real frame time even when the planet clock is sped up.
+    const double targetLift=frame.handsRaised && !frame.swimming ? 1. : 0.;
+    const double liftError=handLift_-targetLift;
+    constexpr double rate=10.5;
+    const double drag=liftSpeed_+rate*liftError,decay=std::exp(-rate*dt);
+    handLift_=targetLift+(liftError+drag*dt)*decay;
+    liftSpeed_=(liftSpeed_-rate*drag*dt)*decay;
+    if(std::abs(handLift_-targetLift)<.0001 && std::abs(liftSpeed_)<.001) {
+        handLift_=targetLift;liftSpeed_=0;
+    }
+    handTime_+=dt;
+    verticalLag_+=(-.006*verticalSpeed-verticalLag_)*(1-std::exp(-11*dt));
+    handPitch_+=(frame.lookPitch-handPitch_)*(1-std::exp(-16*dt));
+    handHeading_=normalized(tangent(handHeading_,up));
+    const double yawError=std::acos(clamp(dot(handHeading_,look),-1.,1.));
+    handHeading_=turn(handHeading_,look,up,std::min(8*dt,yawError*(1-std::exp(-15*dt))));
     const double distance=length(delta),speed=dt>1e-8 ? distance/dt : 0.;
     const bool walking=grounded && speed>.025;
     const auto direction=distance>1e-9 ? delta/distance : look;
@@ -79,7 +99,7 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
         const auto center=lastBase_+(base-lastBase_)*(static_cast<double>(slice)/count);
         forward_=normalized(tangent(forward_,up));
         const double yaw=std::acos(clamp(dot(forward_,bodyHeading),-1.,1.));
-        const double allowance=frame.swimming ? 0. : walking ? radians(4) : radians(28);
+        const double allowance=frame.swimming ? 0. : walking ? radians(4) : mix(radians(28),radians(5),handLift_);
         forward_=turn(forward_,bodyHeading,up,std::min(6.4*h,std::max(0.,yaw-allowance)));
         speed_+=(speed-speed_)*(1-std::exp(-12*h));
         activity_+=((walking ? 1. : 0.)-activity_)*(1-std::exp(-9*h));
@@ -206,12 +226,83 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
         const double side=i ? 1. : -1.;
         pose.hip[i]=pose.pelvis+Vec3{side*.105,0,side*wave*.025};
         pose.knee[i]=joint(pose.hip[i],pose.ankle[i],{side*.07,0,-1},thigh,shin);
-        const double swing=clamp((pose.boots[i].sole.z-.015)*.70,-.24,.24);
-        pose.shoulder[i]={side*.218,1.449+bounce*.32,.198-side*wave*.018};
-        pose.elbow[i]=pose.shoulder[i]+Vec3{side*.060,-.292,.010-swing*.50};
-        pose.wrist[i]=pose.elbow[i]+Vec3{side*.020,-.236,-.107-swing*.70};
     }
+    poseArms(pose,frame,wave,bounce);
     if(inWater_>0) poseSwimmer(pose,grounded);
+    poseHands(pose);
     return pose;
 }
+
+namespace {
+struct HandView {
+    Vec3 right,up,forward;
+    HandView(const ExplorerPose& pose,Vec3 heading,double pitch) {
+        const auto lateral=cross(pose.forward,pose.up);
+        const double yaw=clamp(std::atan2(dot(heading,lateral),dot(heading,pose.forward)),-radians(19),radians(19));
+        right={std::cos(yaw),0,std::sin(yaw)};
+        forward=rotate({std::sin(yaw),0,-std::cos(yaw)},right,pitch);
+        up=cross(right,forward);
+    }
+};
 }
+void ExplorerGait::poseArms(ExplorerPose& p,const BodyFrame& frame,double wave,double bounce) const {
+    constexpr double upper=.305,lower=.272;
+    const HandView view(p,handHeading_,handPitch_);
+    const double down=smoothstep(radians(24),radians(83),-handPitch_);
+    const double high=smoothstep(radians(24),radians(84),handPitch_);
+    const double breath=std::sin(1.62*handTime_);
+    const double run=activity_*smoothstep(2.5,7.5,speed_);
+    const Vec3 eye{0,Explorer::eyeHeight+frame.stepOffset,-headLean(frame.lookPitch)};
+    p.handLift=handLift_*(1-inWater_);
+    for(int i=0;i<2;++i) {
+        const double side=i ? 1. : -1.;
+        // The dominant hand leads on the way up. Roll the shoulders forward
+        // to let both hands reach the lower corners of the field of view.
+        const double lift=handLift_+side*.36*handLift_*(1-handLift_);
+        const double sway=std::sin(2.21*handTime_+side*.93);
+        const double swing=clamp((p.boots[i].sole.z-.015)*.70,-.24,.24);
+        auto& shoulder=p.shoulder[i];
+        shoulder={side*.218,1.449+.32*bounce+frame.stepOffset+lift*(.025+.10*high+.004*breath),
+                  .198-side*wave*.018-lift*(.13+.065*high)};
+        const auto resting=shoulder+normalized({side*.060,-.292,.010-swing*.50})*upper+
+                                    normalized({side*.020,-.236,-.107-swing*.70})*lower;
+        const double reach=.410+.20*down-.016*run-side*.014+.006*sway+.095*swing;
+        const double spread=.222+.053*down+.008*sway+.008*run;
+        const double dip=.201+.013*side-.16*down-.146*high-.012*run;
+        const auto raised=eye+view.forward*reach+view.right*(side*spread+.013*wave)+
+            view.up*(-dip+.008*breath+.005*sway+.50*bounce+verticalLag_);
+        const auto arc=Vec3{side*(.042+.045*high),-.020,-.084-.155*high}*(4*lift*(1-lift));
+        const auto target=resting+(raised-resting)*lift+arc;
+        const auto direction=target-shoulder;
+        // Preserve a small bend even at the limit of reach.
+        p.wrist[i]=shoulder+normalized(direction)*clamp(length(direction),.155,upper+lower-.008);
+        p.elbow[i]=joint(shoulder,p.wrist[i],{side*.57,-1,.65},upper,lower);
+    }
+}
+
+void ExplorerGait::poseHands(ExplorerPose& p) const {
+    const HandView view(p,handHeading_,handPitch_);
+    const double lift=p.handLift;
+    for(int i=0;i<2;++i) {
+        const double side=i ? 1. : -1.;
+        auto& hand=p.hands[i];
+        const auto fore=normalized(p.wrist[i]-p.elbow[i]);
+        const double relax=std::sin(2.43*handTime_+side*1.4);
+        const double tilt=.74-.038*side+.055*relax-.26*smoothstep(.6,1.5,handPitch_);
+        const auto raised=normalized(view.forward*std::cos(tilt)+view.up*std::sin(tilt)-view.right*(side*.18));
+        hand.forward=normalized(fore*(1-lift)+raised*lift);
+        const double roll=-.30+.052*side+.080*relax;
+        const auto back=view.up*std::cos(roll)+view.right*(side*std::sin(roll));
+        hand.dorsal=normalized(tangent(p.torsoRight*(side*(1-lift))+back*lift,hand.forward));
+        hand.spread=mix(.36,.16,inWater_)+lift*(.64+.07*relax);
+        // The little finger closes farther than the index finger. A small
+        // stagger in the flexion wave keeps the fingers from moving as a fan.
+        constexpr std::array relaxed{.55,.95,1.16,1.34,1.52};
+        constexpr std::array ready{.65,.39,.57,.74,.96};
+        for(int j=0;j<5;++j) {
+            const double flex=.11*std::sin(2.9*handTime_+side*.77-j*.64)+.09*relax;
+            hand.curl[j]=mix(relaxed[j],.19,inWater_)+lift*(ready[j]-relaxed[j]+flex);
+        }
+    }
+}
+} // namespace planet

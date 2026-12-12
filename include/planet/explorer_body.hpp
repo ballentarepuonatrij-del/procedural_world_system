@@ -13,7 +13,10 @@ struct BodyFrame {
     Vec3 swimDrive{}; // Intentional propulsion in world metres per second, excluding the current.
     double waterDepth=4;
     double stepOffset=0; // Torso follows the eyes through a change in footing.
+    double lookPitch=0;
+    bool handsRaised=false;
 };
+inline double headLean(double pitch) {return .225*smoothstep(radians(25),radians(82),-pitch);}
 struct BodyContact {
     Vec3 support;
     double snowSink;
@@ -24,6 +27,11 @@ struct BootPose {
     Vec3 sole,right,normal,forward;
     bool planted=false;
 };
+struct HandPose {
+    Vec3 forward,dorsal; // From the wrist to the knuckles, and out of the back of the hand.
+    std::array<double,5> curl{}; // Total flexion in radians, thumb through little finger.
+    double spread=0;
+};
 struct ExplorerPose {
     bool visible=false;
     Vec3 origin,up,forward,pelvis;
@@ -31,6 +39,8 @@ struct ExplorerPose {
     double crawl=0;
     std::array<Vec3,2> hip,knee,ankle,shoulder,elbow,wrist;
     std::array<BootPose,2> boots;
+    std::array<HandPose,2> hands;
+    double handLift=0;
 };
 // Bottom perimeter of the leather boot, in lateral and forward metres from the ankle.
 inline constexpr std::array<std::array<double,2>,10> bootOutline{{
@@ -41,6 +51,8 @@ public:
     void reset();
     ExplorerPose update(const BodyFrame& frame,double seconds,const BodySurface& surface);
 private:
+    void poseArms(ExplorerPose& pose,const BodyFrame& frame,double wave,double bounce) const;
+    void poseHands(ExplorerPose& pose) const;
     void poseSwimmer(ExplorerPose& pose,bool grounded) const;
     struct Foot {
         Vec3 point,start,forward,startForward;
@@ -51,6 +63,8 @@ private:
     std::array<Foot,2> feet_{};
     double phase_=0,activity_=0,speed_=0;
     double inWater_=0,crawl_=0,swimPhase_=0,swimPitch_=0;
+    Vec3 handHeading_{};
+    double handPitch_=0,handLift_=0,liftSpeed_=0,handTime_=0,verticalLag_=0;
     bool initialized_=false,moving_=false,supported_=false;
 };
 struct BodyVertex {Vec3 point,normal;};

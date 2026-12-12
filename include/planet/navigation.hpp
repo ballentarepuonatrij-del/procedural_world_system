@@ -16,6 +16,7 @@ public:
     bool toggleCaveRope(const World& world);
     const CaveSite* nearbyCave() const { return cave_ ? &*cave_ : nullptr; }
     bool onCaveRope() const { return ropeDistance_>=0; }
+    bool handsFree() const {return !flying && !swimming_ && !onCaveRope();}
     void updateImmersion(const LiquidSample& liquid);
     void look(double horizontal, double vertical);
     void teleport(const World& world, Vec3 direction,const Hydrology* water=nullptr);

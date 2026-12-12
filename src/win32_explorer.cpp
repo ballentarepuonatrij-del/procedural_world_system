@@ -10,6 +10,9 @@ bool sameGeometry(const ExplorerPose& a,const ExplorerPose& b) {
     const auto coincides=[](Vec3 x,Vec3 y){const auto d=x-y;return dot(d,d)<1e-12;};
     if(!coincides(a.torsoRight,b.torsoRight) || !coincides(a.torsoUp,b.torsoUp)) return false;
     for(int i=0;i<2;++i) {
+        const auto& hand=a.hands[i];const auto& other=b.hands[i];
+        if(!coincides(hand.forward,other.forward) || !coincides(hand.dorsal,other.dorsal) ||
+           hand.curl!=other.curl || hand.spread!=other.spread) return false;
         const auto& f=a.boots[i];const auto& g=b.boots[i];
         if(!coincides(a.knee[i],b.knee[i]) || !coincides(a.hip[i],b.hip[i]) || !coincides(a.shoulder[i],b.shoulder[i]) ||
            !coincides(a.elbow[i],b.elbow[i]) || !coincides(a.wrist[i],b.wrist[i]) ||

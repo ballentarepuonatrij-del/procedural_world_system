@@ -1,5 +1,6 @@
 #pragma once
 #include "planet/math.hpp"
+#include "planet/sword_actions.hpp"
 #include <array>
 #include <functional>
 #include <vector>
@@ -16,6 +17,7 @@ struct BodyFrame {
     double stepOffset=0; // Torso follows the eyes through a change in footing.
     double lookPitch=0;
     HandMode hands=HandMode::Lowered;
+    SwordMotion swordMotion{};
 };
 inline double headLean(double pitch) {return .225*smoothstep(radians(25),radians(82),-pitch);}
 struct BodyContact {
@@ -78,7 +80,7 @@ private:
     void poseArms(ExplorerPose& pose,const BodyFrame& frame,double wave,double bounce) const;
     void poseHands(ExplorerPose& pose) const;
     void poseSword(ExplorerPose& pose,const BodyFrame& frame,double wave) const;
-    void poseHeld(ExplorerPose& pose,double step,double wave,double weight) const;
+    void poseHeld(ExplorerPose& pose,double step,double wave,double weight,const SwordMotion& motion) const;
     void poseSwimmer(ExplorerPose& pose,bool grounded) const;
     struct Foot {
         Vec3 point,start,forward,startForward;

@@ -427,6 +427,103 @@ void registerExplorerBodyTests() {
             require(sign*(start.wrist[1].y-prev.wrist[1].y)>.45,"The held arm catches up smoothly");
         }
     });
+    test("explorer_body","Mouse timing selects one gesture per press even between frames",[] {
+        constexpr auto threshold=SwordActions::holdMilliseconds;
+        for(unsigned duration:{0u,threshold-1,threshold,threshold+400}) {
+            SwordActions actions;
+            constexpr std::uint32_t start=0xffffff80u;
+            actions.press(start);
+            actions.release(start+duration);
+            for(unsigned k=0;k<12;++k) {
+                const auto m=actions.update(start+duration+50*k,.05);
+                if(k==4) {
+                    if(duration<threshold) require(m.slash>.95 && m.thrust==0,"Short press selects a sweep");
+                    else require(m.thrust>.95 && m.slash==0,"Hold works without an intervening frame");
+                }
+                if(k==11) require(m.slash+m.follow+m.thrust+m.windup==0,"Return to rest");
+            }
+        }
+        for(int hz:{30,60,120}) {
+            SwordActions actions;
+            actions.press(0);
+            int pulses=0;double previous=0;
+            for(int k=0;k<3*hz;++k) {
+                const auto now=static_cast<std::uint32_t>(k*1000/hz);
+                if(k==2*hz) actions.release(now);
+                const auto m=actions.update(now,1./hz);
+                if(now<threshold) require(m.thrust==0,"Hold threshold is real time");
+                if(m.thrust>.9 && previous<=.9) ++pulses;
+                previous=m.thrust;
+                require(m.slash==0 && (k<hz || m.thrust==0),"No repeat or extra strike on release");
+            }
+            require(pulses==1,"Holding starts exactly one action before release");
+        }
+    });
+    test("explorer_body","Block takes priority and cancels pending mouse gestures",[] {
+        SwordActions actions;
+        actions.press(0);actions.release(52);
+        for(int k=1;k<=5;++k) actions.update(52+40*k,.04);
+        const auto active=actions.update(262,.01);
+        require(active.slash>.95,"Sweep in progress");
+        actions.press(273);actions.release(315);
+        actions.block(true);
+        const auto first=actions.update(325,.01);
+        require(first.slash>.90 && first.block>0,"Transition starts from the current arm pose");
+        actions.press(340);
+        for(unsigned k=1;k<=40;++k) {
+            const auto m=actions.update(325+25*k,.025);
+            if(k>=7) require(m.block==1 && m.slash+m.thrust==0,"Held block overrides both buttons");
+        }
+        actions.block(false);actions.release(1330);
+        for(unsigned k=1;k<=40;++k) {
+            const auto m=actions.update(1330+25*k,.025);
+            require(m.slash+m.thrust==0 && (k<6 || m.block==0),"No queued strike after block");
+        }
+        actions.block(true);actions.block(false);
+        require(actions.update(2400,.08).block>0,"A short secondary click is visible");
+        actions.cancel();
+        actions.press(2600);actions.update(2770,.1);actions.cancel();actions.release(3100);
+        for(unsigned k=0;k<10;++k) {
+            const auto m=actions.update(3100+50*k,.05);
+            require(m.slash+m.thrust==0 && (k<3 || m.block+m.windup==0),"Cancellation clears held input");
+        }
+    });
+    test("explorer_body","Animated arm keeps its proportions, contact and distinct screen paths",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        for(double pitch:{-88.,-45.,0.,45.,88.}) for(double speed:{0.,2.5,8.}) {
+            ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+            f.hands=HandMode::Sword;f.lookPitch=radians(pitch);
+            auto prev=gait.update(f,0,floor);
+            SwordActions actions;
+            for(unsigned k=0;k<360;++k) {
+                const auto now=k*1000/120;
+                if(k==0 || k==100) actions.press(now);
+                if(k==7 || k==222) actions.release(now);
+                if(k==240 || k==310) actions.block(k==240);
+                f.swordMotion=actions.update(now,1./120);
+                f.eye+=f.forward*(speed/120);
+                const auto p=gait.update(f,1./120,floor);
+                const auto& g=p.gear.sword;const auto& hand=p.hands[1];
+                const auto fore=p.wrist[1]-p.elbow[1],upper=p.elbow[1]-p.shoulder[1];
+                near(length(upper),.305,1e-7,"Upper arm length");
+                near(length(fore),.272,1e-7,"Forearm length");
+                require(dot(normalized(fore),normalized(upper))<std::cos(radians(12)),"Elbow keeps a bend");
+                require(dot(normalized(fore),hand.forward)>std::cos(radians(32)),"Limited wrist tilt");
+                require(p.wrist[0].y<1.04 && p.hands[0].grip==0,"Free arm remains relaxed");
+                const auto palm=p.wrist[1]+hand.forward*.073-hand.dorsal*.032;
+                near(length(palm-g.at(-SwordPose::handleOffset)),0,1e-6,"Rigid contact through a gesture");
+                near(length(g.normal()),1,1e-7,"Stable prop basis");
+                const auto tip=g.at(SwordPose::extent);
+                require(length(tip-prev.gear.sword.at(SwordPose::extent))<.14,"No one-frame jumps");
+                if(pitch==0 && speed==0) {
+                    if(k==34) require(tip.x<-.38 && tip.y<1.75,"Sweep crosses the view");
+                    if(k==157) require(tip.z<-.94 && std::abs(tip.x)<.09,"Forward foreshortening");
+                    if(k==290) require(tip.x<-.20 && tip.y>1.82 && g.origin.x>.08,"Diagonal block");
+                }
+                prev=p;
+            }
+        }
+    });
     test("explorer_body","Costume meshes follow stowing, immersion and flight",[] {
         const BodySurface floor=[](Vec3 p){p.y=0;return p;};
         ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};

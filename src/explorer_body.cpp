@@ -280,7 +280,7 @@ ArmAngles interpolate(ArmAngles a,ArmAngles b,double t) {
 // constrained to the case, so reversing at any point uses the same path.
 bool freeArm(int i,double phase) {return i==0 && phase>=SwordPose::clearCase;}
 }
-void ExplorerGait::poseHeld(ExplorerPose& p,double step,double wave,double weight) const {
+void ExplorerGait::poseHeld(ExplorerPose& p,double step,double wave,double weight,const SwordMotion& motion) const {
     const double down=smoothstep(0,radians(65),-handPitch_);
     const double high=smoothstep(0,radians(60),handPitch_);
     const double yaw=.35*degrees(handYaw(p,handHeading_));
@@ -291,16 +291,23 @@ void ExplorerGait::poseHeld(ExplorerPose& p,double step,double wave,double weigh
     angles=interpolate(angles,{-58,-6,18},down);
     angles=interpolate(angles,{16,33,19},high);
 
-    const double elevation=radians(clamp(angles.upper+(.9+2.6*run)*wave+.7*breath,-62.,19.));
-    const double pitch=radians(clamp(angles.lower+1.6*wave+.8*drift+verticalLag_*110,-13.,43.));
-    const double yawIn=radians(clamp(angles.inward-yaw+1.2*drift,7.,31.));
+    // Animate the whole chain. The sweep travels across the view before the
+    // elbow settles, while the other poses retain their own pitch response.
+    const auto [windup,slash,follow,thrust,block]=motion;
+    angles=interpolate(angles,{13-47*down+17*high,-7-17*down+24*high,31},slash);
+    angles=interpolate(angles,{15-52*down+16*high,-2-22*down+20*high,52},thrust);
+    angles=interpolate(angles,{6-46*down+17*high,21-44*down+18*high,11},block);
+    const double elevation=radians(clamp(angles.upper-7*windup-10*follow+(.9+2.6*run)*wave+.7*breath,-66.,42.));
+    const double pitch=radians(clamp(angles.lower+6*windup-9*follow+1.6*wave+.8*drift+verticalLag_*110,-42.,46.));
+    const double yawIn=radians(clamp(angles.inward-9*windup-yaw+1.2*drift,2.,57.));
     const auto direction=[](double angle,double inward) {
         return Vec3{-std::sin(inward)*std::cos(angle),std::sin(angle),-std::cos(inward)*std::cos(angle)};
     };
     // Keep the elbow just outside the jacket. Blending bone directions
     // preserves both segment lengths through the transition.
-    const Vec3 shoulder{.215,1.48+step+.021*high-.018*down+.003*breath,.103-.011*wave};
-    const double lateral=.065-.006*run+.004*drift;
+    const Vec3 shoulder{.215-.045*slash,1.48+step+.021*high-.018*down+.003*breath,
+                        .103-.011*wave+.033*windup-.085*slash-.146*thrust+.026*block};
+    const double lateral=.065-.006*run+.004*drift+.024*windup-.070*slash-.035*thrust-.027*block;
     const double radius=std::sqrt(upperArm*upperArm-lateral*lateral);
     const Vec3 upper{lateral,radius*std::sin(elevation),-radius*std::cos(elevation)};
     const auto lower=direction(pitch,yawIn)*forearm;
@@ -309,10 +316,12 @@ void ExplorerGait::poseHeld(ExplorerPose& p,double step,double wave,double weigh
     p.elbow[1]=p.shoulder[1]+normalized(blend(oldUpper,upper,weight))*upperArm;
     p.wrist[1]=p.elbow[1]+normalized(blend(oldLower,lower,weight))*forearm;
 
-    // Roll about the knuckles with a small fixed offset from the forearm.
+    // Bind the prop to the palm throughout each action. Wrist offsets are
+    // relative to the forearm, independent of the camera's full pitch.
     auto& hand=p.hands[1];
-    const auto forward=direction(pitch-radians(9),yawIn+radians(9));
-    const double roll=radians(33+1.2*drift+1.4*wave);
+    const auto forward=direction(pitch-radians(9+7*slash+6*thrust+13*block),
+                                 yawIn+radians(9-29*slash+17*thrust-20*block));
+    const double roll=radians(33+1.2*drift+1.4*wave+8*windup-105*slash+40*thrust-89*block);
     const auto across=rotate(normalized(tangent({0,1,0},forward)),forward,roll);
     const auto arc=blend(cross(hand.dorsal,hand.forward),across,weight)+Vec3{-.54,.50,.22}*(4*weight*(1-weight));
     hand.forward=normalized(blend(hand.forward,forward,weight));
@@ -321,7 +330,7 @@ void ExplorerGait::poseHeld(ExplorerPose& p,double step,double wave,double weigh
     hand.spread=0;
     const auto axis=cross(hand.dorsal,hand.forward);
     const auto handle=p.wrist[1]+hand.forward*.073-hand.dorsal*.032;
-    const double twist=mix(std::atan(.32),-1.49,weight);
+    const double twist=mix(std::atan(.32),-1.49+.72*block+.45*slash,weight);
     p.gear.sword={handle+axis*SwordPose::handleOffset,axis,rotate(hand.dorsal,axis,twist)};
 }
 void ExplorerGait::poseArms(ExplorerPose& p,const BodyFrame& frame,double wave,double bounce) const {
@@ -412,7 +421,7 @@ void ExplorerGait::poseSword(ExplorerPose& p,const BodyFrame& frame,double wave)
     const auto belt=contactAt(brace);
     gear.scabbard={belt.mouth,belt.axis,normalized(belt.dorsal+belt.along*.32)};
     if(phase==1) {
-        poseHeld(p,step,wave,1);
+        poseHeld(p,step,wave,1,frame.swordMotion);
         return;
     }
     gear.sword=gear.scabbard;
@@ -450,6 +459,6 @@ void ExplorerGait::poseSword(ExplorerPose& p,const BodyFrame& frame,double wave)
     place(1,shoulder,wrist,blend({1,-1,-.08},{1,-.28,0},slide),
           along,dorsal,reach,smoothstep(.22,SwordPose::leaveCase,phase));
     gear.sword.origin=grip+axis*SwordPose::handleOffset;
-    if(free>0) poseHeld(p,step,wave,free);
+    if(free>0) poseHeld(p,step,wave,free,frame.swordMotion);
 }
 } // namespace planet

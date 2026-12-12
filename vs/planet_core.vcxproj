@@ -73,6 +73,7 @@
     <ClCompile Include="..\src\surface_detail.cpp" />
     <ClCompile Include="..\src\swim_pose.cpp" />
     <ClCompile Include="..\src\sword_mesh.cpp" />
+    <ClCompile Include="..\src\sword_actions.cpp" />
     <ClCompile Include="..\src\terrain_horizon.cpp" />
     <ClCompile Include="..\src\terrain_mesh.cpp" />
     <ClCompile Include="..\src\tree_impostors.cpp" />
@@ -86,6 +87,7 @@
     <ClInclude Include="..\include\planet\caustics.hpp" />
     <ClInclude Include="..\include\planet\distant_clouds.hpp" />
     <ClInclude Include="..\include\planet\explorer_body.hpp" />
+    <ClInclude Include="..\include\planet\sword_actions.hpp" />
     <ClInclude Include="..\include\planet\fauna.hpp" />
     <ClInclude Include="..\include\planet\file_io.hpp" />
     <ClInclude Include="..\include\planet\flora.hpp" />

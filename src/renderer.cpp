@@ -28,9 +28,13 @@ Vec3 surfaceEye(const Explorer& explorer,double radius) {
         .065*smoothstep(radians(25),radians(82),-explorer.pitch()) : headLean(explorer.pitch());
     return explorer.up()*(radius+explorer.altitude()+explorer.stepViewOffset())+explorer.horizontalForward()*lean;
 }
-double surfaceNearPlane(const Explorer& explorer,bool submerged) {
+double surfaceNearPlane(const Explorer& explorer,bool submerged,const ViewState& view) {
     if(submerged || explorer.swimming() || explorer.underground()) return .08;
     if(explorer.flying) return .25;
+    // A close sleeve can cross the usual near plane even at level pitch.
+    // Keep the projection stable throughout the gesture and its recovery.
+    const auto& m=view.swordMotion;
+    if(view.hands==HandMode::Sword || m.block>0 || m.slash>0 || m.thrust>0) return .08;
     // The sleeves pass close to the eye when reaching overhead.
     const double pitch=explorer.pitch();
     return mix(.25,.075,pitch>0 ? smoothstep(0,radians(35),pitch) :
@@ -620,7 +624,7 @@ void Renderer::prepareGrass(const World& world,const Explorer& explorer,const Si
         const bool enabled=view.foliageEnabled && !explorer.underground() && world.modules().enabled(Module::SurfaceDetail);
         if(enabled) foliageField_.advance(modelDt,contactDt,velocity,explorer.up()*(radius+explorer.altitude()),contacts);
         const ViewFrustum frustum(eye,local(explorer.forward()),local(explorer.up()),radians(72),
-            static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater()),400000);
+            static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater(),view),400000);
         foliagePainter_.prepare(foliageField_,{east_,anchor_,north_,std::remainder(view.seconds*.8,tau),clamp(length(velocity)/12,0.,1.),enabled},frustum);
     }
     if(grassDraw_.visibility<=0) return;
@@ -883,7 +887,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         if(std::abs(simulation.flora.days()-lastFloraDay_)>=.25 || std::abs(simulation.flora.calendarDay()-lastFloraCalendar_)>=.25 || simulation.flora.young()!=lastYoung_) {
             buildObjects(world,simulation.flora);
         }
-        perspective(radians(72),static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,submerged),400000);
+        perspective(radians(72),static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,submerged,view),400000);
         const auto local=[&](Vec3 p) { return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)}; };
         const Vec3 eye=local(surfaceEye(explorer,world.config().radius)-anchor_*world.config().radius);
         camera(eye,local(explorer.forward()),local(explorer.up()));
@@ -923,7 +927,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             glMaterialfv(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE,material);
         } else { glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,detailTexture_); }
         const ViewFrustum terrainFrustum(eye,local(explorer.forward()),local(explorer.up()),radians(72),
-            static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,submerged),400000);
+            static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,submerged,view),400000);
         visibleTerrain_.clear();
         for(std::size_t i=0;i<terrainBatches_.size();++i) {
             const auto& batch=terrainBatches_[i];
@@ -969,7 +973,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             return BodyContact{origin+east_*p.x+anchor_*y+north_*p.z,sink};
         };
         explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),
-            explorer.flying,explorer.swimDrive(),liquid.depth,explorer.stepViewOffset(),explorer.pitch(),view.hands},
+            explorer.flying,explorer.swimDrive(),liquid.depth,explorer.stepViewOffset(),explorer.pitch(),view.hands,view.swordMotion},
             view.frameSeconds,floorAt,origin,east_,north_,anchor_,keyLight_.direction,castShadows && !explorer.underground());
         if(!explorer.underground() || !caveCount_) explorerPainter_.draw();
         prepareFauna(world,explorer,simulation.fauna,castShadows,keyLight_.direction);
@@ -1064,7 +1068,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
     constexpr GLuint hidden=std::numeric_limits<GLuint>::max();
     waterVertexIndex_.assign(waterVertices_.size(),hidden);waterOutside_.resize(waterVertices_.size());
     const ViewFrustum frustum(local(eye-origin),local(explorer.forward()),local(explorer.up()),radians(72),
-        static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater()),400000);
+        static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater(),view),400000);
     // Include the second harmonics and maximum local wash in the culling margin.
     const auto shoreWaves=motion.shoreWaves();
     const double waveBound=motion.displacementBound();
@@ -1292,7 +1296,7 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
     const bool moving=world.modules().enabled(Module::WaterMotion);
     const auto vector=[&](Vec3 p){return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)};};
     const ViewFrustum frustum(local(eye),vector(explorer.forward()),vector(explorer.up()),radians(72),
-        static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater()),400000);
+        static_cast<double>(view.width)/view.height,surfaceNearPlane(explorer,explorer.underwater(),view),400000);
     glPushAttrib(GL_ALL_ATTRIB_BITS);glDisable(GL_LIGHTING);glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,riverTexture_);
     glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);glDepthFunc(GL_LEQUAL);
     glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);
@@ -1800,7 +1804,8 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(w-340,h-206,"LEFT SHIFT faster   SPACE jump / up",white);
         text(w-340,h-185,!view.globe && explorer.handsFree() ?
             (view.hands==HandMode::Lowered ? "1 hands   2 sword   F raise" : "1 hands   2 sword   F lower") : "LEFT ALT dive / descend",white);
-        text(w-340,h-164,"F2 slower   F3 faster   F4 flight",white);
+        text(w-340,h-164,!view.globe && view.hands==HandMode::Sword ?
+            "LMB slash / hold thrust   RMB block" : "F2 slower   F3 faster   F4 flight",white);
         text(w-340,h-143,"F5 quick save   F9 quick load",white);
         text(w-340,h-122,"L headlamp   K shaft line",white);
         text(w-340,h-101,"TAB globe   ESC pause menu",muted);

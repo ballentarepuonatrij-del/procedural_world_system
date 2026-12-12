@@ -447,6 +447,8 @@ public:
             const auto navigationStart=Clock::now();
             explorer_.update(world_,input,view_.globe ? 0 : dt,&simulation_.water,&simulation_.motion,&simulation_.flora,modelDt>0);
             if(!explorer_.handsFree()) view_.hands=HandMode::Lowered;
+            if(!swordReady()) swordActions_.cancel();
+            view_.swordMotion=swordActions_.update(GetTickCount(),dt);
             const auto simulationStart=Clock::now();
             simulation_.water.snow.setObserved(!view_.globe && !explorer_.underground() &&
                 explorer_.altitude()-world_.surface(explorer_.up())<350 && (!explorer_.flying || explorer_.flightSpeed<2000));
@@ -536,6 +538,8 @@ public:
                 << "\nbody_crawl=" << renderer_->explorerPainter().pose().crawl
                 << "\nhand_lift=" << renderer_->explorerPainter().pose().handLift
                 << "\nsword_phase=" << renderer_->explorerPainter().pose().gear.phase
+                << "\nsword_slash=" << view_.swordMotion.slash << "\nsword_thrust=" << view_.swordMotion.thrust
+                << "\nsword_block=" << view_.swordMotion.block
                 << "\nbody_left_planted=" << renderer_->explorerPainter().pose().boots[0].planted << "\nbody_right_planted=" << renderer_->explorerPainter().pose().boots[1].planted
                 << "\ndetail_objects=" << renderer_->detailCount()
                 << "\ndistant_trees=" << renderer_->distantTreeCount() << "\nhorizon_triangles=" << renderer_->horizonTriangles() << "\ndistant_clouds=" << renderer_->distantCloudCount()
@@ -969,8 +973,12 @@ private:
         simulation_.setClock(bestTime);
         if(renderer_) renderer_->invalidate();
     }
+    bool swordReady() const {
+        return view_.captured && !view_.globe && view_.hands==HandMode::Sword && explorer_.handsFree()
+            && renderer_ && renderer_->explorerPainter().pose().gear.phase==1;
+    }
     void captureMouse(bool captured) {
-        if(!captured) descentKey_={};
+        if(!captured) {descentKey_={};swordActions_={};view_.swordMotion={};}
         if(captured==view_.captured) return;
         view_.captured=captured;
         if(captured) {
@@ -1091,6 +1099,7 @@ private:
                 if(key=='2') view_.hands=HandMode::Sword;
                 else if(key=='1' || view_.hands==HandMode::Lowered) view_.hands=HandMode::Empty;
                 else view_.hands=HandMode::Lowered;
+                if(view_.hands!=HandMode::Sword) swordActions_.cancel();
             }
             break;
         case 'H':view_.help=!view_.help;break;
@@ -1129,9 +1138,11 @@ private:
             case WM_LBUTTONDOWN:
                 if(app->view_.globe) {
                     if(!app->globeDragging_) app->globeClick_=POINT{GET_X_LPARAM(lParam),GET_Y_LPARAM(lParam)};
-                } else app->captureMouse(true);
+                } else if(!app->view_.captured) app->captureMouse(true);
+                else if(app->swordReady()) app->swordActions_.press(static_cast<std::uint32_t>(GetMessageTime()));
                 return 0;
             case WM_LBUTTONUP: {
+                if(app->swordReady()) app->swordActions_.release(static_cast<std::uint32_t>(GetMessageTime()));
                 const auto start=app->globeClick_;app->globeClick_.reset();
                 const int x=GET_X_LPARAM(lParam),y=GET_Y_LPARAM(lParam);
                 if(app->view_.globe && !app->globeDragging_ && start && std::abs(x-start->x)<=4 && std::abs(y-start->y)<=4)
@@ -1142,9 +1153,12 @@ private:
                 if(app->view_.globe) {
                     app->globeClick_.reset();app->globeDragging_=true;
                     app->globeMouse_={GET_X_LPARAM(lParam),GET_Y_LPARAM(lParam)};SetCapture(window);
-                }
+                } else if(app->swordReady()) app->swordActions_.block(true);
                 return 0;
-            case WM_RBUTTONUP: app->endGlobeDrag();return 0;
+            case WM_RBUTTONUP:
+                if(app->view_.globe) app->endGlobeDrag();
+                else app->swordActions_.block(false);
+                return 0;
             case WM_MOUSEMOVE:
                 if(app->globeDragging_) {
                     if(!(wParam&MK_RBUTTON)) {app->endGlobeDrag();return 0;}
@@ -1208,6 +1222,7 @@ private:
     unsigned saves_=0,loads_=0;int lastSaveSlot_=-1,lastLoadSlot_=-1;
     bool running_=true,returnToMenu_=false;
     DescentKey descentKey_;
+    SwordActions swordActions_;
     bool focused_=true;
     bool resetFrameClock_=false,globeDragging_=false;
     POINT globeMouse_{};

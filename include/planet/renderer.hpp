@@ -38,6 +38,7 @@ struct ViewState {
     double frameSeconds=0,realSeconds=0;
     bool globe=false, help=true, captured=false, paused=false;
     HandMode hands=HandMode::Lowered;
+    SwordMotion swordMotion{};
     // Flow markers are opt-in diagnostics; ordinary exploration starts clean.
     bool windTracers=false,waterTracers=false,headlamp=true;
     bool floraInfo=true,faunaInfo=false;

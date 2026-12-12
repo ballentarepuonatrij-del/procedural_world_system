@@ -326,7 +326,9 @@ void ExplorerGait::poseSword(ExplorerPose& p,const BodyFrame& frame,double wave)
     const auto blend=[](Vec3 a,Vec3 b,double t){return a+(b-a)*t;};
     const double phase=swordPhase_;
     const double reach=smoothstep(.01,.29,phase),slide=smoothstep(SwordPose::leaveCase,SwordPose::clearCase,phase);
-    const double free=smoothstep(SwordPose::clearCase,1.,phase);
+    // Give the longer diagonal sweep a little more time to settle.
+    const double progress=smoothstep(SwordPose::clearCase,1.,phase);
+    const double free=progress+.65*progress*(1-progress)*(1-progress);
     const double brace=smoothstep(0.,.28,phase)*(1-smoothstep(.69,.97,phase));
     auto& gear=p.gear;gear.phase=phase;
     const auto back=cross(p.torsoRight,p.torsoUp);
@@ -371,30 +373,32 @@ void ExplorerGait::poseSword(ExplorerPose& p,const BodyFrame& frame,double wave)
 
     // Keep the tip on the centre line until clear. The arc turns in front
     // of the body before the wrist starts following the gaze.
-    const double gaze=smoothstep(.75,1.,phase);
-    const HandView view(p,handHeading_,handPitch_*gaze,gaze);
+    const HandView view(p,handHeading_,handPitch_*free,free);
     const auto facing=[&](Vec3 v){return view.right*v.x+view.up*v.y-view.forward*v.z;};
     const double breath=std::sin(handTime_*1.62),drift=std::sin(handTime_*2.12+.87);
     const double run=activity_*smoothstep(2.5,7.5,speed_);
     const double down=smoothstep(.10,1.30,-handPitch_);
-    const Vec3 lifted{.06+.033*drift+.05*wave,.87+.028*breath,-.47+.042*wave-.10*run+.23*down};
-    const auto turned=normalized(blend({-.63,-.47,.62},lifted,free)+Vec3{-.52,.02,-.48}*(4*free*(1-free)));
-    const auto direction=free>0 ? facing(turned) : axis;
-    const auto roll=blend(dorsal,{1,-.28+.09*drift+.07*wave,-.87},free)+Vec3{0,2.4*free*(1-free),0};
-    const auto top=normalized(tangent(facing(roll),direction));
-    const auto fingers=cross(direction,top);
+    const double high=smoothstep(.20,1.42,handPitch_);
+    // Swing around the line of the knuckles. Keeping that line independent
+    // of the prop's roll avoids bending the wrist to turn the ornament.
+    const Vec3 lifted{.52+.033*drift+.05*wave,.83+.028*breath,-.20+.042*wave-.10*run-.30*high};
+    const auto fingers=normalized(facing(blend(along,{-.59-.05*drift-.04*wave,.18+.04*breath-.30*high,-.80},free)));
+    const auto arc=blend(axis,lifted,free)+Vec3{-.54,.50,.22}*(4*free*(1-free));
+    const auto direction=normalized(tangent(facing(arc),fingers));
+    const auto top=cross(fingers,direction);
     const auto grip=mouth-axis*(SwordPose::handleOffset+slide*(SwordPose::extent+.035));
     const auto start=grip-fingers*.073+top*.032;
-    const auto held=p.wrist[1]+view.right*.041+view.up*(.008-.015*run-.048*down)+view.forward*.008;
+    const auto held=p.wrist[1]-view.right*.018+view.up*(.024-.015*run-.058*down)+view.forward*.036;
     const auto wrist=blend(start,held,free)+Vec3{.098,.06,-.049}*(4*free*(1-free));
     const auto shoulder=blend({.141,1.422+step,.015},{.214,1.465+step,.022},slide);
-    const auto pole=blend({.88,-.83,.31},{.95,.35,-.87},down*free);
-    place(1,blend(shoulder,p.shoulder[1],free),wrist,blend({.78,-.43,-1},pole,slide),
+    const auto pole=blend({.46,-.75,-.13},{.65,.35,-.87},down*free);
+    place(1,blend(shoulder,p.shoulder[1]+Vec3{0,0,.016},free),wrist,blend({.78,-.43,-1},pole,slide),
           fingers,top,reach,smoothstep(.22,SwordPose::leaveCase,phase));
     gear.sword.origin=grip+axis*SwordPose::handleOffset;
     if(free>0) {
         const auto handle=p.wrist[1]+fingers*.073-top*.032;
-        gear.sword={handle+direction*SwordPose::handleOffset,direction,normalized(top+fingers*mix(.32,-.53,free))};
+        const double roll=mix(std::atan(.32),-1.49,free);
+        gear.sword={handle+direction*SwordPose::handleOffset,direction,rotate(top,direction,roll)};
     }
 }
 } // namespace planet

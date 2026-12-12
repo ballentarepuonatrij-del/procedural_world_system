@@ -274,6 +274,48 @@ void registerExplorerBodyTests() {
             }
         }
     });
+    test("explorer_body","Fingers keep their proportions and the thumb passes outside the fingertips",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+        const auto rest=poseFingers(gait.update(f,0,floor),1);
+        const auto size=[](const FingerPose& d){return length(d.pip-d.base)+length(d.dip-d.pip)+length(d.tip-d.dip);};
+        require(size(rest[2])>size(rest[3]) && size(rest[3])>size(rest[1]) && size(rest[1])>size(rest[4]),
+                "Middle and ring fingers reach farther than index and little fingers");
+        for(int j=1;j<=3;++j) require(rest[4].radius<.9*rest[j].radius,"Slim little finger");
+        int partial[2]{},closed[2]{};
+        for(int k=0;k<620;++k) {
+            f.hands=k<43 || (k>=62 && k<340) ? HandMode::Sword : HandMode::Empty;
+            const auto pose=gait.update(f,1./120,floor);
+            for(int i=0;i<2;++i) {
+                const auto digits=poseFingers(pose,i);
+                const auto& thumb=digits[0];
+                for(int j=0;j<5;++j) near(size(digits[j]),size(rest[j]),1e-8,"Rigid finger segments");
+                if(pose.hands[i].grip==0) continue;
+                if(pose.hands[i].grip<1) ++partial[i];
+                else {
+                    ++closed[i];
+                    const auto reach=[&](int j){return dot(digits[j].tip-pose.wrist[i],pose.hands[i].forward);};
+                    require(reach(2)<reach(3) && reach(3)<reach(1) && reach(1)<reach(4),
+                            "Closed fingertips follow an arch back towards the wrist");
+                }
+                // Check the thumb joints and pad against each finger segment,
+                // allowing for the narrower, rounded ends of the digits.
+                for(auto q:{thumb.pip,thumb.dip,thumb.dip+(thumb.tip-thumb.dip)*.60,thumb.tip}) {
+                    for(int j=1;j<=4;++j) {
+                        const auto& d=digits[j];
+                        auto a=d.base;
+                        for(auto b:{d.pip,d.dip,d.tip}) {
+                            const auto line=b-a;
+                            const auto closest=a+line*clamp(dot(q-a,line)/dot(line,line),0.,1.);
+                            require(length(q-closest)>.62*(thumb.radius+d.radius),"Thumb clears the curled fingers");
+                            a=b;
+                        }
+                    }
+                }
+            }
+        }
+        for(int i=0;i<2;++i) require(partial[i]>20 && closed[i]>20,"Both hands close and release");
+    });
     test("explorer_body","Reversing a selection keeps the sword on the axis of the scabbard until clear",[] {
         const BodySurface floor=[](Vec3 p){p.y=0;return p;};
         const auto exercise=[&](int hz) {
@@ -325,6 +367,16 @@ void registerExplorerBodyTests() {
                 if(k>=120) f.eye+=f.forward*((k<180 ? 2.5 : 8.)/60);
                 const auto p=gait.update(f,1./60,floor);const auto& sword=p.gear.sword;
                 const auto tip=sword.at(SwordPose::extent);
+                if(degreesPitch==0 && k<120) {
+                    const auto forearm=normalized(p.wrist[1]-p.elbow[1]);
+                    require(dot(forearm,p.hands[1].forward)>std::cos(radians(33)),"Relaxed wrist at rest");
+                    require(p.elbow[1].x-p.shoulder[1].x<.075,"Right elbow close to the torso");
+                    const auto project=[&](Vec3 v){return (v-eye)/dot(v-eye,look);};
+                    const auto line=project(tip)-project(sword.origin);
+                    const double tilt=std::atan2(line.x,line.y);
+                    require(tilt>radians(21) && tilt<radians(33),"Held silhouette leans to the right");
+                    require(sword.normal().x<-.4 && sword.normal().z>0,"Guard turned slightly to the left");
+                }
                 if(k<120) movement=std::max(movement,length(tip-start));
                 const auto ray=tip-eye;const double half=dot(ray,look)*std::tan(radians(36));
                 require(ray.x>.15*half && ray.x<1.55*half && std::abs(dot(ray,up))<half,"Visible tip beside the centre");

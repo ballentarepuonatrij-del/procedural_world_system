@@ -34,6 +34,12 @@ struct HandPose {
     double spread=0;
     double grip=0;
 };
+struct FingerPose {
+    // Knuckle, two interphalangeal joints and fingertip in body space.
+    Vec3 base,pip,dip,tip;
+    Vec3 root,rootAxis,baseAxis,across;
+    double radius;
+};
 // Rigid local frames for the two parts of the costume. The origins meet at
 // the mouth of the scabbard when the sword is put away.
 struct PropFrame {
@@ -43,7 +49,7 @@ struct PropFrame {
 };
 struct SwordPose {
     static constexpr double extent=.495,handleOffset=.088;
-    static constexpr double leaveCase=.34,clearCase=.66;
+    static constexpr double leaveCase=.34,clearCase=.60;
     PropFrame scabbard,sword;
     double phase=0;
 };
@@ -58,6 +64,8 @@ struct ExplorerPose {
     double handLift=0;
     SwordPose gear;
 };
+// In the same order as HandPose::curl, starting with the thumb.
+std::array<FingerPose,5> poseFingers(const ExplorerPose& pose,int hand);
 // Bottom perimeter of the leather boot, in lateral and forward metres from the ankle.
 inline constexpr std::array<std::array<double,2>,10> bootOutline{{
     {-.052,-.096},{-.063,-.038},{-.067,.107},{-.054,.175},{-.028,.199},

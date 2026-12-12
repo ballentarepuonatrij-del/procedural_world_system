@@ -341,6 +341,11 @@ void registerExplorerBodyTests() {
                 if(g.phase>=SwordPose::leaveCase) {
                     const auto palm=p.wrist[1]+p.hands[1].forward*.073-p.hands[1].dorsal*.032;
                     near(length(palm-blade.at(-SwordPose::handleOffset)),0,1e-6,"No sliding through the palm");
+                    for(int i=0;i<2;++i) {
+                        const auto direction=normalized(p.wrist[i]-p.elbow[i]);
+                        require(dot(direction,p.hands[i].forward)>std::cos(radians(i ? 21 : 36)),
+                                "The wrists follow both forearms through contact and release");
+                    }
                 }
                 require(length(blade.at(SwordPose::extent)-previous.gear.sword.at(SwordPose::extent))*hz<6.,
                         "The tip follows a continuous path in both directions");
@@ -362,15 +367,23 @@ void registerExplorerBodyTests() {
             const auto eye=Vec3{0,Explorer::eyeHeight,-headLean(f.lookPitch)};
             const auto look=rotate(f.forward,{1,0,0},f.lookPitch),up=cross({1,0,0},look);
             const auto start=gait.update(f,0,floor).gear.sword.at(SwordPose::extent);
-            double movement=0;
+            double movement=0,minSwing=1,maxSwing=-1;
             for(int k=0;k<240;++k) {
                 if(k>=120) f.eye+=f.forward*((k<180 ? 2.5 : 8.)/60);
                 const auto p=gait.update(f,1./60,floor);const auto& sword=p.gear.sword;
                 const auto tip=sword.at(SwordPose::extent);
+                const auto forearm=p.wrist[1]-p.elbow[1],upper=p.elbow[1]-p.shoulder[1];
+                require(dot(normalized(forearm),p.hands[1].forward)>std::cos(radians(15)),"Neutral wrist during gait");
+                require(upper.x>.045 && upper.x<.075 && forearm.z<-.18,"Elbow by the jacket with the wrist in front");
+                const double bend=dot(normalized(forearm),normalized(upper));
+                require(bend>std::cos(radians(85)) && bend<std::cos(radians(20)),"Elbow neither folded nor locked");
+                require(p.wrist[0].y<1.04 && p.wrist[0].x<-.29 && p.hands[0].grip==0,
+                        "The unused hand hangs by the hip at all viewing angles");
+                if(k>=180) {
+                    minSwing=std::min(minSwing,p.wrist[0].z);
+                    maxSwing=std::max(maxSwing,p.wrist[0].z);
+                }
                 if(degreesPitch==0 && k<120) {
-                    const auto forearm=normalized(p.wrist[1]-p.elbow[1]);
-                    require(dot(forearm,p.hands[1].forward)>std::cos(radians(33)),"Relaxed wrist at rest");
-                    require(p.elbow[1].x-p.shoulder[1].x<.075,"Right elbow close to the torso");
                     const auto project=[&](Vec3 v){return (v-eye)/dot(v-eye,look);};
                     const auto line=project(tip)-project(sword.origin);
                     const double tilt=std::atan2(line.x,line.y);
@@ -379,13 +392,39 @@ void registerExplorerBodyTests() {
                 }
                 if(k<120) movement=std::max(movement,length(tip-start));
                 const auto ray=tip-eye;const double half=dot(ray,look)*std::tan(radians(36));
-                require(ray.x>.15*half && ray.x<1.55*half && std::abs(dot(ray,up))<half,"Visible tip beside the centre");
+                if(degreesPitch==0)
+                    require(ray.x>.15*half && ray.x<1.55*half && std::abs(dot(ray,up))<half,"Clear forward view");
+                if(degreesPitch==-88)
+                    require(p.elbow[1].y<1.29 && p.wrist[1].z<-.26,"Looking down keeps the arm below and ahead of the chest");
+                if(degreesPitch==88) require(p.wrist[1].y<1.82,"Looking at the sky leaves the hand below the head");
                 near(dot(sword.axis,sword.across),0,1e-7,"Rigid prop frame");
                 near(length(sword.normal()),1,1e-7,"No scaling as the wrist turns");
                 near(length(p.wrist[1]-p.elbow[1]),.272,1e-7,"Constant forearm length while holding");
                 near(length(p.elbow[1]-p.shoulder[1]),.305,1e-7,"Constant upper arm length while holding");
+                near(length(p.wrist[0]-p.elbow[0]),.272,1e-7,"Constant forearm length on the free side");
+                near(length(p.elbow[0]-p.shoulder[0]),.305,1e-7,"Constant upper arm length on the free side");
             }
             require(movement>.006 && movement<.10,"Subtle motion while standing still");
+            require(maxSwing-minSwing>.20,"The relaxed arm swings with the stride");
+        }
+    });
+    test("explorer_body","Looking past the held pose lets the head move independently",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        for(double sign:{-1.,1.}) {
+            ExplorerGait gait;BodyFrame f{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+            f.hands=HandMode::Sword;f.lookPitch=sign*radians(70);
+            const auto start=gait.update(f,0,floor);
+            f.lookPitch=sign*radians(88);
+            auto prev=gait.update(f,.15,floor);
+            require(length(start.wrist[1]-prev.wrist[1])<.01,"Neck takes over at extreme pitch");
+            f.lookPitch=-f.lookPitch;f.forward=rotate(f.forward,f.up,radians(100));
+            for(int k=0;k<120;++k) {
+                const auto pose=gait.update(f,1./120,floor);
+                require(length(pose.wrist[1]-prev.wrist[1])<.04,"No snap after a rapid turn");
+                require(length(pose.wrist[0]-start.wrist[0])<.035,"Free hand ignores the gaze");
+                prev=pose;
+            }
+            require(sign*(start.wrist[1].y-prev.wrist[1].y)>.45,"The held arm catches up smoothly");
         }
     });
     test("explorer_body","Costume meshes follow stowing, immersion and flight",[] {

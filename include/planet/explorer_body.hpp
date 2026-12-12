@@ -78,6 +78,7 @@ private:
     void poseArms(ExplorerPose& pose,const BodyFrame& frame,double wave,double bounce) const;
     void poseHands(ExplorerPose& pose) const;
     void poseSword(ExplorerPose& pose,const BodyFrame& frame,double wave) const;
+    void poseHeld(ExplorerPose& pose,double step,double wave,double weight) const;
     void poseSwimmer(ExplorerPose& pose,bool grounded) const;
     struct Foot {
         Vec3 point,start,forward,startForward;

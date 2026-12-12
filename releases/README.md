@@ -1,4 +1,10 @@
-# Скачать PlanetLab 0.44.0
+# Скачать PlanetLab 0.45.0
+
+Нажмите **F**, чтобы поднять руки. Нажмите ещё раз, чтобы опустить их. Кисти следуют за взглядом, покачиваются при ходьбе и слегка двигаются в такт дыханию. Все десять пальцев построены процедурно. В архив исходников входят решение `PlanetLab.sln`, проекты x64 и файл компонентов `.vsconfig` для Visual Studio 2026.
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.45.0-win64.zip) · [Исходники и решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.45.0-source.zip) · [Видео из игры](images/hands-0.45.0.mp4) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+## Ходьба по камням в 0.44.0
 
 Исследователь заходит на низкие камни, запрыгивает на валуны и переходит между глыбами. Сохранение на вершине восстанавливает положение ног на камне. Архив исходников содержит решение `PlanetLab.sln`, проекты x64 и файл компонентов `.vsconfig` для Visual Studio 2026.
 

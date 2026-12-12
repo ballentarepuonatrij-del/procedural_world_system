@@ -1,4 +1,12 @@
-# Скачать PlanetLab 0.46.0
+# Скачать PlanetLab 0.46.1
+
+Кисть теперь продолжает линию предплечья, локоть держится ближе к телу. Клинок наклонён вправо, гарда немного повёрнута влево. Большой палец проходит снаружи от остальных, а пальцы сохраняют разную длину и толщину при сгибании. Для сравнения нажмите **2**, затем **1**.
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.46.1-win64.zip) · [Исходники и решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.46.1-source.zip) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+[Поза от первого лица](images/grip-0.46.1.png) · [Кисть крупным планом](images/fingers-0.46.1.png) · [Видео из игры](images/grip-0.46.1.mp4)
+
+## Бронзовый меч и ножны в 0.46.0
 
 Нажмите **2**, чтобы достать процедурный бронзовый меч. **1** оставит руки свободными, **F** опустит их. Посмотрите на пояс, чтобы увидеть всю анимацию. В архиве исходников есть решение `PlanetLab.sln`, проекты x64 и файл компонентов `.vsconfig` для Visual Studio 2026.
 

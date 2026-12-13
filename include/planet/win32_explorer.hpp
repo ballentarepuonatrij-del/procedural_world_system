@@ -3,6 +3,7 @@
 #include "planet/shadows.hpp"
 
 namespace planet {
+class SurfaceRay;
 class ExplorerPainter {
 public:
     explicit ExplorerPainter(BodyStyle style=BodyStyle::Explorer) : style_(style) {}
@@ -10,6 +11,7 @@ public:
     void prepare(const BodyFrame& frame,double seconds,const BodySurface& surface,Vec3 origin,Vec3 east,Vec3 north,
                  Vec3 sceneUp,Vec3 sun,bool shadows);
     void draw() const;
+    void pickOpponent(SurfaceRay& ray) const;
     void cast() const;
     void drawThroughWater(Vec3 eye,double level,double depth,double sediment,bool shadows);
     std::size_t triangles() const {return vertices_.size()/3;}

@@ -16,6 +16,7 @@
 #include "planet/win32_foliage.hpp"
 #include "planet/win32_water.hpp"
 #include "planet/water_view.hpp"
+#include "planet/surface_pick.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <filesystem>
@@ -47,6 +48,7 @@ struct ViewState {
     double volume=.55;
     bool audioAvailable=false;
     bool interfaceVisible=true;
+    bool crosshair=true,surfaceInfo=false;
     bool skyEnabled=true,shadowsEnabled=true,causticsEnabled=true,foliageEnabled=true;
     unsigned gamma=100,brightness=100;
     std::string notice;
@@ -77,6 +79,7 @@ public:
     std::size_t detailCount() const { return detailCount_; }
     const ExplorerPainter& explorerPainter() const {return explorerPainter_;}
     const ExplorerPainter& opponentPainter() const {return opponentPainter_;}
+    const std::optional<SurfaceHit>& surfaceHit() const {return surfaceHit_;}
     std::size_t distantTreeCount() const {return distantTreesDrawn_;}
     std::size_t distantCloudCount() const {return distantCloudCount_;}
     std::size_t horizonTriangles() const {return horizonTriangles_;}
@@ -135,6 +138,10 @@ public:
     std::size_t dustCount() const {return dustCount_;}
 private:
     RenderTimings timings_;
+    PickMesh terrainPicks_,objectPicks_;
+    SurfaceRay surfaceRay_;
+    std::optional<SurfaceHit> surfaceHit_;
+    std::array<int,96> fontWidths_{};
     ToneMapper tone_;
     TerrainMaterials materials_;
     GrassRenderer grassPainter_;
@@ -176,6 +183,7 @@ private:
     void drawRivers(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,double daylight);
     void drawGlobalWater(const World& world,const ViewState& view);
     void drawHud(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view);
+    void drawCrosshair(const ViewState& view);
     void text(float x,float y,const std::string& value,Color color,bool large=false);
     GLuint terrainGrid_=0, globe_=0, font_=0, headingFont_=0, detailTexture_=0;
     GLuint caves_=0,grass_=0,localPlantLists_=0;

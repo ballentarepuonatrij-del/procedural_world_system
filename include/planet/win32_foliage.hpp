@@ -15,6 +15,7 @@ public:
     bool stoneShader() const;
     void adopt(PlantMesh& mesh,unsigned staticFirst,unsigned movingFirst,unsigned stoneFirst);
     void prepare(const FoliageField& field,const FoliageDraw& view,const ViewFrustum& frustum);
+    std::span<const Vec3> bends() const;
     void draw(int wire=0);
     const char* backend() const;
     std::size_t leafVertices() const;

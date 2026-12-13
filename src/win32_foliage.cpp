@@ -153,6 +153,7 @@ struct FoliageRenderer::Impl {
         void draw() const {for(auto id:visible) glCallList(id);}
     } fixed,moving,stones;
     FoliageDraw view;std::size_t leaves=0,animated=0;
+    std::array<Vec3,maximumFoliagePlants> bends{};
     ~Impl() {if(stoneGrain) glDeleteTextures(1,&stoneGrain);if(stoneProgram) deleteProgram(stoneProgram);if(program) deleteProgram(program);if(texture) glDeleteTextures(1,&texture);if(atlas) glDeleteTextures(1,&atlas);}
     void setup() {
         if(!createShader || !source || !compile || !deleteShader || !link || !use || !deleteProgram || !shaderStatus || !programStatus || !createProgram || !attach || !location || !real || !integer || !coord || !activate) return;
@@ -226,8 +227,10 @@ void FoliageRenderer::stoneVertex(const StoneVertex& v) const {
     }
     glColor3f(color.r,color.g,color.b);glNormal3d(v.normal.x,v.normal.y,v.normal.z);glVertex3d(v.position.x,v.position.y,v.position.z);
 }
+std::span<const Vec3> FoliageRenderer::bends() const {return impl_->bends;}
 void FoliageRenderer::prepare(const FoliageField& field,const FoliageDraw& view,const ViewFrustum& frustum) {
     auto& p=*impl_;p.view=view;p.animated=0;
+    p.bends.fill({});
     p.fixed.select(frustum,0,0);p.stones.select(frustum,0,0);
     const auto visible=p.moving.select(frustum,view.enabled ? field.maximumBend() : 0,view.enabled ? view.windStrength : 0);
     if(!view.enabled || !visible || field.roots().empty()) return;
@@ -239,6 +242,8 @@ void FoliageRenderer::prepare(const FoliageField& field,const FoliageDraw& view,
             const double gust=.78+.18*std::sin(angle)+.04*std::sin(2*angle);
             const auto v=local(field.bend(i))*gust;const std::array values{v.x,v.y,v.z};
             for(std::size_t j=0;j<3;++j) pixels[i*4+j]=static_cast<unsigned short>(std::lround(clamp(values[j],-1.,1.)*32767+32768));
+            const auto component=[&](std::size_t j){return (pixels[i*4+j]-32768)/32767.;};
+            p.bends[i]={component(0),component(1),component(2)};
         }
         glPushAttrib(GL_TEXTURE_BIT);glBindTexture(GL_TEXTURE_2D,p.texture);
         glTexSubImage2D(GL_TEXTURE_2D,0,0,0,256,1,GL_RGBA,GL_UNSIGNED_SHORT,pixels.data());glPopAttrib();
@@ -251,6 +256,7 @@ void FoliageRenderer::prepare(const FoliageField& field,const FoliageDraw& view,
             const auto bend=local(field.bend(static_cast<std::size_t>(r.slot)));
             const double angle=field.roots()[static_cast<std::size_t>(r.slot)].phase+view.phase;
             const double gust=.78+.18*std::sin(angle)+.04*std::sin(2*angle);
+            p.bends[static_cast<std::size_t>(r.slot)]=bend*gust;
             for(std::size_t i=r.first;i<r.first+r.count;++i) {
                 const auto& v=p.vertices[i];auto& out=p.deformed[i];out=v;
                 if(view.enabled) {

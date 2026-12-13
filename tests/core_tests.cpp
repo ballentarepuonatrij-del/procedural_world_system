@@ -94,11 +94,48 @@ void registerTests() {
     registerForestTests();
     registerPhenomenaTests();
     registerStateTests();
+    test("detail","Centre ray clips near and far, shares edges and returns the nearest visible plane",[] {
+        const auto plane=[](SurfaceRay& ray,double z,SurfaceKind kind) {
+            ray.consider({-2,-2,z},{2,-2,z},{-2,2,z},kind);
+        };
+        SurfaceRay ray({},{0,0,-8},.08);
+        plane(ray,.5,SurfaceKind::Terrain);plane(ray,-.04,SurfaceKind::Animal);
+        plane(ray,-SurfaceRay::range-.01,SurfaceKind::Stone);
+        ray.consider({0,0,-3},{0,0,-3},{0,0,-3},SurfaceKind::Stone);
+        ray.consider({0,0,-3},{0,1,-1},{0,2,-1},SurfaceKind::Stone);
+        require(!ray.closest(),"Behind, clipped, parallel or degenerate surfaces leave the centre clear");
+        plane(ray,-SurfaceRay::range,SurfaceKind::Terrain);
+        require(ray.closest() && ray.closest()->distance==SurfaceRay::range,"Inclusive outer edge");
+        plane(ray,-2,SurfaceKind::Cave);plane(ray,-3,SurfaceKind::Stone);
+        const auto& hit=*ray.closest();
+        require(hit.kind==SurfaceKind::Cave,"The closest triangle wins on a shared edge");
+        near(length(hit.point-Vec3{0,0,-2}),0,1e-10,"Normalised camera ray returns metres");
+        near(hit.normal.z,1,1e-10,"Normal faces observer");
+        plane(ray,-.08,SurfaceKind::Wood);
+        require(ray.closest()->kind==SurfaceKind::Wood,"Near plane is included");
+        SurfaceRay empty;plane(empty,-1,SurfaceKind::Stone);
+        require(!empty.closest(),"No stale result without a surface camera");
+    });
+    test("detail","Wind displacement applies to both the branch and its culling bound",[] {
+        PickMesh mesh;
+        mesh.add({-.05,0,-3},{.05,0,-3},{0,1,-3},SurfaceKind::Wood,71,0,{1,1,1});
+        SurfaceRay still({.3,.25,0},{0,0,-1},.08),moving=still;
+        mesh.query(still);
+        const std::array bends{Vec3{.3,0,0}};
+        mesh.query(moving,bends);
+        require(!still.closest() && moving.closest() && moving.closest()->id==71,"Branch moves into view");
+        near(moving.closest()->distance,3,1e-10,"Distance after deformation");
+    });
     test("detail","CPU terrain snapshots preserve coordinates and bound flight detail",[] {
         World w;const auto p=w.findLand();Hydrology water(w,p);const double height=w.surface(p)+1.75;
         const auto fine=makeTerrainMesh(w,water,p,height,79*86400),fast=makeTerrainMesh(w,water,p,height,79*86400,64);
         require(!fine.terrain.empty() && fast.terrain.size()<fine.terrain.size(),"Flight LOD bounds geometry work");
         require(!fine.plants.empty() && fast.plants.empty(),"Full local plants return at walking detail");
+        const Vec3 origin{.125,height+4,-.17};
+        SurfaceRay down(origin,{0,-1,0},.08);fine.picks.query(down);
+        const auto floor=fine.footing.height(origin);
+        require(floor && down.closest(),"Terrain is measurable from above");
+        near(down.closest()->point.y,*floor,1e-7,"Picking matches refined terrain");
         for(const auto* mesh:{&fine,&fast}) {
             require(mesh->terrain.size()%3==0 && mesh->caves.size()%3==0 && mesh->grid.size()%2==0,"Complete primitives");
             near(length(mesh->anchor-p),0,0,"Snapshot anchor stays at the observer");
@@ -542,17 +579,21 @@ void registerTests() {
     test("preferences","Settings preserve requested dependencies and all user options",[] {
         Preferences p;require(!p.grid && p.interfaceVisible && p.volume==55 && p.seed==42,"First-launch defaults");
         p.seed=std::numeric_limits<std::uint64_t>::max();p.volume=0;p.grid=true;p.interfaceVisible=false;p.sky=false;p.shadows=false;
+        p.crosshair=false;p.surfaceInfo=true;
         p.modules.set(Module::Atmosphere,false);p.modules.set(Module::Sound,false);
         const auto restored=parsePreferences(serializePreferences(p));
         require(restored.seed==p.seed && restored.grid && !restored.interfaceVisible && restored.volume==0,"Options round-trip");
         require(!restored.sky && !restored.shadows,"Graphics preferences round-trip");
+        require(!restored.crosshair && restored.surfaceInfo,"Independent crosshair and distance readout round-trip");
         for(unsigned i=0;i<moduleCount;++i) require(restored.modules.requested(static_cast<Module>(i))==p.modules.requested(static_cast<Module>(i)),"Requested switches round-trip");
         require(restored.modules.requested(Module::Climate) && !restored.modules.enabled(Module::Climate),"Waiting dependency retains its requested state");
         const auto partial=parsePreferences("# settings\r\n version = 1\r\nfuture_option=abc\r\nvolume=100\r\n");
         require(partial.volume==100 && !partial.grid && partial.sky && partial.shadows,"Old settings keep the new graphics defaults");
+        require(partial.crosshair && !partial.surfaceInfo,"Old settings get a compact crosshair");
     });
     test("preferences","Malformed settings are rejected instead of applying partial state",[] {
-        for(const auto value:{"grid=1", "version=2", "version=1\nvolume=101", "version=1\nvolume=-1", "version=1\ngrid=true", "version=1\nsound=7", "version=1\nseed=18446744073709551616", "version=1\nbroken"}) {
+        for(const auto value:{"grid=1", "version=2", "version=1\nvolume=101", "version=1\nvolume=-1", "version=1\ngrid=true", "version=1\nsound=7",
+                              "version=1\ncrosshair=2", "version=1\nsurface_info=yes", "version=1\nseed=18446744073709551616", "version=1\nbroken"}) {
             bool rejected=false;try {(void)parsePreferences(value);}catch(const std::invalid_argument&) {rejected=true;}
             require(rejected,"Malformed settings rejected");
         }

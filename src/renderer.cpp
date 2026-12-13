@@ -60,11 +60,12 @@ void rect(float x,float y,float w,float h,Color c,float alpha=1) {
 std::string fixed(double value,int precision=1) {
     std::ostringstream out; out << std::fixed << std::setprecision(precision) << value; return out.str();
 }
-GLuint makeFont(HDC dc,int size,int weight) {
+GLuint makeFont(HDC dc,int size,int weight,int* widths=nullptr) {
     const HFONT font = CreateFontW(size,0,0,0,weight,FALSE,FALSE,FALSE,ANSI_CHARSET,
         OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,FF_DONTCARE,L"Consolas");
     if (!font) throw std::runtime_error("Cannot create HUD font");
     const auto previous = SelectObject(dc,font);
+    if(widths && !GetCharWidth32W(dc,32,127,widths)) std::fill_n(widths,96,8);
     const GLuint base=glGenLists(96);
     const bool ok=base!=0 && wglUseFontBitmapsW(dc,32,96,base);
     SelectObject(dc,previous); DeleteObject(font);
@@ -116,7 +117,7 @@ Renderer::Renderer(HDC dc,bool proceduralMaterials,bool grassShaders,bool foliag
     waterEffects_.initialize(proceduralMaterials);
     grassPainter_.initialize(grassShaders);
     foliagePainter_.initialize(foliageShaders);
-    font_=makeFont(dc,15,FW_NORMAL); headingFont_=makeFont(dc,28,FW_BOLD);
+    font_=makeFont(dc,15,FW_NORMAL,fontWidths_.data()); headingFont_=makeFont(dc,28,FW_BOLD);
     terrainGrid_=glGenLists(1); globe_=glGenLists(1); caves_=glGenLists(1);weatherMap_=glGenLists(1);shadows_=glGenLists(1);
     waterMap_=glGenLists(1);grass_=glGenLists(1);
     if (!terrainGrid_ || !globe_ || !caves_ || !weatherMap_ || !shadows_ || !waterMap_ || !grass_) throw std::runtime_error("Cannot allocate terrain display lists");
@@ -237,6 +238,7 @@ void Renderer::uploadTerrain(TerrainMesh mesh) {
     adoptTerrain(std::move(mesh));
 }
 void Renderer::adoptTerrain(TerrainMesh mesh) {
+    terrainPicks_=std::move(mesh.picks);
     treeViewWidth_=0;treeCatalogue_=std::move(mesh.treeCatalogue);terrainBatches_=std::move(mesh.batches);
     horizonTriangles_=mesh.horizonTriangles;treeCards_=std::move(mesh.treeCards);
     footing_=std::move(mesh.footing);
@@ -360,6 +362,7 @@ void Renderer::buildObjects(const World& world,const Flora& flora) {
     glEnd();glEndList();grassPainter_.adopt(std::move(grass));
 }
 void Renderer::adoptObjects(PlantMesh mesh,const Flora& flora,GLuint staticFirst,GLuint movingFirst,GLuint stoneFirst) {
+    objectPicks_=std::move(mesh.picks);
     foliageField_.synchronize(mesh.foliage);
     foliagePainter_.adopt(mesh,staticFirst,movingFirst,stoneFirst);
     ++shadowRevision_;discardSunUpload();
@@ -581,6 +584,7 @@ void Renderer::prepareFauna(const World& world,const Explorer& explorer,const Fa
         const auto transform=[&](Vec3 v){return local(base+right*v.x+deer.up*v.y+deer.heading*v.z);};
         for(const auto& face:deerMesh(deer,range>60)) {
             const Triangle t{transform(face.triangle.a),transform(face.triangle.b),transform(face.triangle.c)};
+            if(range<SurfaceRay::range+4) surfaceRay_.consider(t.a,t.b,t.c,SurfaceKind::Animal,deer.id);
             deerFaces_.push_back({t,face.color});if(shadows && range<160) casters.push_back(t);
         }
         ++deerCount_;
@@ -738,6 +742,7 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
     glPopAttrib();
 }
 void Renderer::draw(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,const LiquidSample& liquid) {
+    surfaceHit_.reset();surfaceRay_={};
     if(view.globe) {explorerPainter_.reset();opponentPainter_.reset();}
     timings_={};deerCount_=0;snowCount_=coarseSnowCount_=blowingSnowCount_=0;deerFaces_.clear();deerShadows_.clear();
     opticalTriangles_=dustCount_=0;phenomena_={};phenomenaForcing_={};phenomenaForcing_.enabled=false;
@@ -897,6 +902,10 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         const auto local=[&](Vec3 p) { return Vec3{dot(p,east_),dot(p,anchor_),dot(p,north_)}; };
         const Vec3 eye=local(surfaceEye(explorer,world.config().radius)-anchor_*world.config().radius);
         camera(eye,local(explorer.forward()),local(explorer.up()));
+        if(view.crosshair) {
+            surfaceRay_=SurfaceRay(eye,local(explorer.forward()),surfaceNearPlane(explorer,submerged,view));
+            terrainPicks_.query(surfaceRay_);
+        }
         if(submerged && view.headlamp) {
             glEnable(GL_LIGHT1);
             const GLfloat lamp[]{static_cast<float>(eye.x),static_cast<float>(eye.y),static_cast<float>(eye.z),1},color[]{.95f*lampGain,.94f*lampGain,.82f*lampGain,1},black[]{0,0,0,1};
@@ -945,6 +954,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         // Leaves and marine blades are thin sheets, lit from either side.
         glLightModeli(GL_LIGHT_MODEL_TWO_SIDE,GL_TRUE);
         prepareGrass(world,explorer,simulation,view,travelSpeed,eye);
+        if(view.crosshair) objectPicks_.query(surfaceRay_,foliagePainter_.bends());
         {DrawTimer timer{timings_.foliage};foliagePainter_.draw(wireframe ? 1 : 0);}
         const double radius=world.config().radius;
         const auto origin=anchor_*radius,observerEye=explorer.up()*(radius+explorer.altitude());
@@ -995,6 +1005,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
             // Subpixel shoulder motion need not invalidate the mesh and shadow.
             opponentPainter_.prepare({base+actor->up*Explorer::eyeHeight,actor->up,actor->forward},
                 actorRange<18. ? view.frameSeconds : 0.,actorFloor,origin,east_,north_,anchor_,keyLight_.direction,castShadows && !actor->underground);
+            if(view.crosshair) opponentPainter_.pickOpponent(surfaceRay_);
         } else if(opponentPainter_.triangles()) opponentPainter_.reset();
         if(!explorer.underground() || !caveCount_) {explorerPainter_.draw();opponentPainter_.draw();}
         prepareFauna(world,explorer,simulation.fauna,castShadows,keyLight_.direction);
@@ -1060,6 +1071,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         if(phenomena_.visibility<100000 && !wireframe) glEnable(GL_FOG);
         drawWater(world,explorer,simulation,view,daylight);
         drawRivers(world,explorer,simulation,view,daylight);
+        if(const auto& hit=surfaceRay_.closest()) surfaceHit_=hit->transformed(origin,east_,anchor_,north_);
         if(explorer.swimming() && !submerged && !explorer.underground() && liquid.ice.cover<.001 && !wireframe)
             explorerPainter_.drawThroughWater(surfaceEye(explorer,radius),Explorer::eyeHeight+liquid.surfaceLevel-explorer.altitude(),
                                               liquid.depth,liquid.sediment,shadowsUsed_);
@@ -1183,6 +1195,10 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
         for(std::size_t j=0;j<stormDrawOrder_.size();++j) waterActiveTriangles_[j]=stormDrawOrder_[j].second;
     }
     constexpr double wetDepth=.0005;
+    const auto pickWater=[&](const WaterDrawVertex& a,const WaterDrawVertex& b,const WaterDrawVertex& c) {
+        if(view.crosshair) surfaceRay_.consider(a.position,b.position,c.position,SurfaceKind::Water,0,
+            {a.optics[2],b.optics[2],c.optics[2]});
+    };
     for(const auto index:waterActiveTriangles_) {
         const auto& mesh=waterTriangles_[index];
         const std::array t{waterVertexIndex_[mesh[0]],waterVertexIndex_[mesh[1]],waterVertexIndex_[mesh[2]]};
@@ -1193,6 +1209,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
                 (lowest<.27 && std::max({a.optics[1],b.optics[1],c.optics[1]})>.001f));
             auto& batch=textured ? waterOpticalDraw_ : triangles;
             if(lowest>wetDepth) {
+                pickWater(a,b,c);
                 batch.insert(batch.end(),t.begin(),t.end());
                 ++waterCount_;continue;
             }
@@ -1217,6 +1234,7 @@ void Renderer::drawWater(const World& world,const Explorer& explorer,const Simul
                 clipped[count++]=static_cast<GLuint>(vertices.size());vertices.push_back(edge);
             }
             for(std::size_t j=1;j+1<count;++j) {
+                pickWater(vertices[clipped[0]],vertices[clipped[j]],vertices[clipped[j+1]]);
                 batch.push_back(clipped[0]);batch.push_back(clipped[j]);batch.push_back(clipped[j+1]);++waterCount_;
             }
         }
@@ -1365,6 +1383,11 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
         else glTexCoord2d(v.u,v.v); // Fixed-function texture projection needs q=1.
         glVertex3d(v.position.x,v.position.y,v.position.z);
     };
+    const auto triangle=[&](const RiverVertex& a,const RiverVertex& b,const RiverVertex& c) {
+        if(view.crosshair) surfaceRay_.consider(a.position,b.position,c.position,SurfaceKind::Water,0,
+            {a.ice.cover,b.ice.cover,c.ice.cover});
+        emit(a);emit(b);emit(c);++riverTriangles_;
+    };
     glBegin(GL_TRIANGLES);
     for(const auto& strip:riverStrips_) {
         if(frustum.outside(strip.center,strip.radius)) continue;
@@ -1376,10 +1399,10 @@ void Renderer::drawRivers(const World& world,const Explorer& explorer,const Simu
                 for(unsigned band=0;band+1<strip.columns;++band) {
                     if(strip.columns==8 && band==3) continue; // dry crest or zero-width centre seam
                     if(previous.vertices[band].v<previous.vertices[band+1].v) {
-                        emit(previous.vertices[band]);emit(previous.vertices[band+1]);emit(next.vertices[band+1]);++riverTriangles_;
+                        triangle(previous.vertices[band],previous.vertices[band+1],next.vertices[band+1]);
                     }
                     if(next.vertices[band].v<next.vertices[band+1].v) {
-                        emit(previous.vertices[band]);emit(next.vertices[band+1]);emit(next.vertices[band]);++riverTriangles_;
+                        triangle(previous.vertices[band],next.vertices[band+1],next.vertices[band]);
                     }
                 }
             }
@@ -1647,6 +1670,30 @@ void Renderer::text(float x,float y,const std::string& value,Color color,bool la
     glListBase((large ? headingFont_ : font_)-32);
     glCallLists(static_cast<GLsizei>(value.size()),GL_UNSIGNED_BYTE,value.data());
 }
+void Renderer::drawCrosshair(const ViewState& view) {
+    const float cx=static_cast<float>(view.width/2),cy=static_cast<float>(view.height/2);
+    const float scale=clamp(std::round(static_cast<float>(view.height)/1000.f),1.f,3.f);
+    const bool actor=surfaceHit_ && surfaceHit_->kind==SurfaceKind::Opponent;
+    const Color ink{.018f,.035f,.043f},white{.97f,.99f,1.f},gold{1.f,.78f,.34f},mint{.54f,1.f,.83f};
+    const auto accent=actor ? gold : mint;
+    // Keep an open centre. The dark keyline works on snow as well as in caves.
+    const auto bars=[&](float pad,Color color,float opacity) {
+        const float gap=4*scale-pad,len=(actor ? 7 : 5)*scale+2*pad,h=scale+pad;
+        rect(cx-gap-len,cy-h,len,2*h,color,opacity);rect(cx+gap,cy-h,len,2*h,color,opacity);
+        rect(cx-h,cy-gap-len,2*h,len,color,opacity);rect(cx-h,cy+gap,2*h,len,color,opacity);
+    };
+    bars(scale,ink,.8f);bars(0,actor ? gold : white,.96f);
+    if(!surfaceHit_) return;
+    rect(cx-2*scale,cy-2*scale,4*scale,4*scale,ink,.85f);
+    rect(cx-scale,cy-scale,2*scale,2*scale,accent,1.f);
+    if(!view.surfaceInfo) return;
+    const std::string label=std::string(surfaceName(surfaceHit_->kind))+"   "+fixed(surfaceHit_->distance,2)+" m";
+    int width=0;
+    for(unsigned char c:label) width+=fontWidths_[c-32];
+    const float x=cx-static_cast<float>(width/2),y=cy+19*scale;
+    rect(x-9,y,static_cast<float>(width)+18,22,ink,.79f);
+    text(x,y+15,label,accent);
+}
 void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view) {
     const auto& weather=simulation.weather; const auto& water=simulation.water;
     glDisable(GL_DEPTH_TEST); glDisable(GL_LIGHTING); glDisable(GL_FOG);
@@ -1657,6 +1704,7 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
     const float w=static_cast<float>(view.width), h=static_cast<float>(view.height);
     if(!view.globe && !explorer.underwater() && !explorer.underground())
         rect(0,0,w,h,{.75f,.82f,1},static_cast<float>(simulation.global.flash(explorer.up())*.15));
+    if(!view.globe && view.crosshair) drawCrosshair(view);
     if(!view.interfaceVisible) {glDisable(GL_BLEND);return;}
     rect(22,22,292,86,panel,0.9f); rect(22,22,3,86,mint);
     text(40,57,"PLANETLAB",white,true);
@@ -1833,11 +1881,11 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
         text(w-340,h-101,"TAB globe   ESC pause menu",muted);
         text(w-340,h-80,"H hints   ALT+Z interface",mint);
     }
-    if(!view.globe || geology) {
+    if(!view.globe) text(w/2-50,38,"AZ " + fixed(std::fmod(degrees(explorer.heading())+360,360),0) + " deg",white);
+    if(view.globe && geology) {
         const float cx=w/2,cy=h/2;
         rect(cx-7,cy,5,1,white,0.7f); rect(cx+3,cy,5,1,white,0.7f);
         rect(cx,cy-7,1,5,white,0.7f); rect(cx,cy+3,1,5,white,0.7f);
-        if(!view.globe) text(cx-50,38,"AZ " + fixed(std::fmod(degrees(explorer.heading())+360,360),0) + " deg",white);
     }
     text(w/2-80,60,!world.modules().enabled(Module::Sound) ? "SOUND OFF" :
         (!view.audioAvailable ? "SOUND / NO DEVICE" : "SOUND "+fixed(view.volume*100,0)+"%"),muted);

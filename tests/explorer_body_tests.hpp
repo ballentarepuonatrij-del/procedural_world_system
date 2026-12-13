@@ -10,6 +10,34 @@ double soleClearance(const ExplorerPose& pose,const BootPose& boot,const BodySur
     return lowest;
 }
 void registerExplorerBodyTests() {
+    test("explorer_body","Crosshair uses the current actor triangles and respects opaque foreground",[] {
+        const BodySurface floor=[](Vec3 p){p.y=0;return p;};
+        const Vec3 up{0,1,0},x{0,0,-1},z{1,0,0},base{5,120,-6};
+        const auto pose=standingOpponent({up*Explorer::eyeHeight,up,-z},.7,floor);
+        std::vector<BodyFace> faces;makeExplorerMesh(pose,faces,BodyStyle::Opponent);
+        std::vector<Triangle> triangles;
+        for(const auto& f:faces) triangles.push_back({f.vertices[0].point,f.vertices[1].point,f.vertices[2].point});
+        const auto probe=[&](double lateral,double height) {
+            return SurfaceRay(base+up*height+x*lateral-z*3,z,.08);
+        };
+        auto gap=probe(0,.27);
+        gap.opponent(triangles,base,x,up,z);
+        require(!gap.closest(),"Air between the boots stays clear");
+        auto centre=probe(0,1.25);
+        centre.opponent(triangles,base,x,up,z);
+        require(centre.closest() && centre.closest()->kind==SurfaceKind::Opponent,"Visible torso");
+        const auto& hit=*centre.closest();
+        require(hit.distance>2.7 && hit.distance<3 && dot(hit.normal,z)<0,"Front surface faces the eye");
+        near(length(hit.point-(base+up*1.25+z*(hit.distance-3))),0,1e-10,"Actor transform round trip");
+        for(bool actorFirst:{false,true}) {
+            auto ray=probe(0,1.25);
+            if(actorFirst) ray.opponent(triangles,base,x,up,z);
+            ray.consider({4,120,-8},{4,123,-6},{4,120,-4},SurfaceKind::Stone,4242);
+            if(!actorFirst) ray.opponent(triangles,base,x,up,z);
+            require(ray.closest() && ray.closest()->id==4242,"Foreground occlusion is independent of draw order");
+            near(ray.closest()->distance,2,1e-10,"Distance stops at foreground");
+        }
+    });
     test("explorer_body","Passive actor breathes with both soles on the slope and has a visible head",[] {
         const BodySurface slope=[](Vec3 v) {v.y=.29*v.x+.16*v.z;return v;};
         const BodyFrame frame{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};

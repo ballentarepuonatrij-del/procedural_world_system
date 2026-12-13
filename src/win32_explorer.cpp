@@ -1,4 +1,5 @@
 #include "planet/win32_explorer.hpp"
+#include "planet/surface_pick.hpp"
 #include "planet/water_view.hpp"
 #include <windows.h>
 #include <GL/gl.h>
@@ -65,6 +66,11 @@ void ExplorerPainter::prepare(const BodyFrame& frame,double seconds,const BodySu
             shadowVertices_.push_back({static_cast<float>(p.x),static_cast<float>(p.y),static_cast<float>(p.z)});
         shadowLight_=light;
     }
+}
+void ExplorerPainter::pickOpponent(SurfaceRay& ray) const {
+    if(style_!=BodyStyle::Opponent) return;
+    const auto column=[&](std::size_t i){return Vec3{matrix_[i],matrix_[i+1],matrix_[i+2]};};
+    ray.opponent(casters_,column(12),column(0),column(4),column(8));
 }
 void ExplorerPainter::draw() const {drawWithColors(nullptr);}
 void ExplorerPainter::drawWithColors(const std::array<float,4>* colors) const {

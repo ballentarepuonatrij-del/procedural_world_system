@@ -6,6 +6,7 @@
 #include "planet/materials.hpp"
 #include "planet/grass.hpp"
 #include "planet/foliage.hpp"
+#include "planet/surface_pick.hpp"
 
 namespace planet {
 // CPU-only scene data. A worker owns copies of World/Hydrology; OpenGL upload
@@ -24,6 +25,7 @@ private:
     std::vector<unsigned char> transmission_;
 };
 struct PlantMesh {
+    PickMesh picks;
     std::vector<FoliageVertex> vertices,moving;
     std::vector<StoneVertex> stones;
     std::vector<FoliageBatch> staticBatches,movingBatches,stoneBatches;
@@ -42,6 +44,7 @@ struct TerrainMesh {
     Vec3 anchor,east,north;
     CanopyCover canopy;
     FootingSurface footing;
+    PickMesh picks;
     std::size_t horizonTriangles=0;
     std::vector<TreeCard> treeCards;
     std::shared_ptr<const DistantTreeCatalogue> treeCatalogue;

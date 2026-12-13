@@ -147,6 +147,13 @@ void registerStoneTests() {
             for(double x:{-.45,-.17,.23,.49}) for(double z:{-.55,-.19,.25,.72}) {
                 const auto p=feet+east(s.up)*x+north(s.up)*z;
                 near(dot(physics(p).support-visibleFloor(p).support,s.up),0,.0002,"Visible and load-bearing heights agree away from the crown");
+                const auto eye=p+mesh.anchor*5-origin;
+                SurfaceRay pick({dot(eye,mesh.east),dot(eye,mesh.anchor),dot(eye,mesh.north)},{0,-1,0},.08);
+                mesh.picks.query(pick);visible.picks.query(pick);
+                require(pick.closest() && pick.closest()->kind==SurfaceKind::Stone,"Rock occludes the ground");
+                const auto hit=pick.closest()->transformed(origin,mesh.east,mesh.anchor,mesh.north);
+                near(length(hit.point-visibleFloor(p).support),0,1e-7,"Planet coordinates survive scene rebasing");
+                near(length(hit.normal),1.,1e-9,"Unit planet-space normal");
             }
             ExplorerGait gait;const auto pose=gait.update({e.up()*(r+e.altitude()),e.up(),e.horizontalForward()},.05,physics);
             for(const auto& boot:pose.boots) {

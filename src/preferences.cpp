@@ -42,11 +42,14 @@ Preferences parsePreferences(std::string_view text) {
             (key=="gamma" ? preferences.gamma : preferences.brightness)=static_cast<unsigned>(*number);
         } else {
             const auto module=std::find(keys.begin(),keys.end(),key);
-            if(key!="grid" && key!="interface" && key!="sky" && key!="shadows" && module==keys.end()) continue;
+            if(key!="grid" && key!="interface" && key!="sky" && key!="shadows" &&
+               key!="crosshair" && key!="surface_info" && module==keys.end()) continue;
             if(value!="0" && value!="1") throw std::invalid_argument("Invalid settings switch");
             const bool enabled=value=="1";
             if(key=="grid") preferences.grid=enabled;
             else if(key=="interface") preferences.interfaceVisible=enabled;
+            else if(key=="crosshair") preferences.crosshair=enabled;
+            else if(key=="surface_info") preferences.surfaceInfo=enabled;
             else if(key=="sky") preferences.sky=enabled;
             else if(key=="shadows") preferences.shadows=enabled;
             else preferences.modules.set(static_cast<Module>(module-keys.begin()),enabled);
@@ -60,6 +63,7 @@ std::string serializePreferences(const Preferences& p) {
     (void)displayIntensity(.5,p.gamma,p.brightness);
     std::ostringstream out;out << "version=1\nseed=" << p.seed << "\ngrid=" << p.grid
         << "\ngamma=" << p.gamma << "\nbrightness=" << p.brightness
+        << "\ncrosshair=" << p.crosshair << "\nsurface_info=" << p.surfaceInfo
         << "\ninterface=" << p.interfaceVisible << "\nvolume=" << p.volume << "\nsky=" << p.sky << "\nshadows=" << p.shadows << '\n';
     for(unsigned i=0;i<moduleCount;++i) out << keys[i] << '=' << p.modules.requested(static_cast<Module>(i)) << '\n';
     return out.str();

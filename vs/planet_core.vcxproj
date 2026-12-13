@@ -41,6 +41,7 @@
     <ClCompile Include="..\src\explorer_body.cpp" />
     <ClCompile Include="..\src\explorer_mesh.cpp" />
     <ClCompile Include="..\src\opponent.cpp" />
+    <ClCompile Include="..\src\surface_pick.cpp" />
     <ClCompile Include="..\src\fauna.cpp" />
     <ClCompile Include="..\src\file_io.cpp" />
     <ClCompile Include="..\src\flora.cpp" />
@@ -109,6 +110,7 @@
     <ClInclude Include="..\include\planet\math.hpp" />
     <ClInclude Include="..\include\planet\model.hpp" />
     <ClInclude Include="..\include\planet\navigation.hpp" />
+    <ClInclude Include="..\include\planet\surface_pick.hpp" />
     <ClInclude Include="..\include\planet\phenomena.hpp" />
     <ClInclude Include="..\include\planet\preferences.hpp" />
     <ClInclude Include="..\include\planet\rivers.hpp" />

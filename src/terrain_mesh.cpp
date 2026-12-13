@@ -59,8 +59,11 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
         if(object.kind==DetailKind::Rock) {
             const bool casts=distance<clamp(22+72*object.radius,32.,145.);
             const auto lod=distance<22 ? StoneLod::Near : stoneLod(object.radius,distance);
+            const auto first=result.stones.size();
             appendStoneMesh(object,site.base,up,local(east(object.up)),lod,site.snowDepth,
                             result.stones,casts ? &result.casters : nullptr,site.supportNormal);
+            for(auto i=first;i<result.stones.size();i+=3)
+                result.picks.add(result.stones[i].position,result.stones[i+1].position,result.stones[i+2].position,SurfaceKind::Stone,object.id);
             ++result.objects;
             continue;
         }
@@ -92,6 +95,13 @@ PlantMesh makePlantMesh(std::span<const PlantSite> sites,Vec3 anchor,Vec3 eastAx
                     flexible ? static_cast<float>(result.foliage[static_cast<std::size_t>(slot)].phase) : 0.f,
                     static_cast<float>(flutter[corner]),static_cast<float>(face.leafPhase),static_cast<float>(slot),face.uv[corner]});
                 ++corner;
+            }
+            if((object.kind==DetailKind::Tree || object.kind==DetailKind::Shrub) &&
+               !face.microFoliage && !t.twoSided && !face.uv[0].cutout()) {
+                const auto weight=[&](std::size_t offset) {
+                    const auto& v=vertices[vertices.size()-offset];return v.flex*v.height;
+                };
+                result.picks.add(t.a,t.b,t.c,SurfaceKind::Wood,object.id,slot,{weight(3),weight(2),weight(1)});
             }
             // Textured shoots supply porous shadow silhouettes separately.
             if(face.microFoliage) result.leafVertices+=3;
@@ -508,9 +518,13 @@ TerrainMesh makeTerrainMesh(const World& world,const Hydrology& water,Vec3 obser
     for(int y=rows-1;y>=0;--y) add(3,0,y,ys[static_cast<std::size_t>(y)]);
     extendTerrainHorizon(world,water,mesh,seconds,face,right,down,chartX,chartY,half,maturity,boundary);
     refineRiverTerrain(world,water,mesh,seconds,maturity);
+    for(std::size_t i=0;i<mesh.caves.size();i+=3)
+        mesh.picks.add(mesh.caves[i].position,mesh.caves[i+1].position,mesh.caves[i+2].position,SurfaceKind::Cave);
     const auto nearShadow=[](Vec3 p){return p.x*p.x+p.z*p.z<1200.*1200.;};
     for(std::size_t i=0;i<mesh.terrain.size();i+=3) {
         const auto& a=mesh.terrain[i];const auto& b=mesh.terrain[i+1];const auto& c=mesh.terrain[i+2];
+        mesh.picks.add(a.position,b.position,c.position,
+            a.snowDepth+b.snowDepth+c.snowDepth>.03f ? SurfaceKind::Snow : SurfaceKind::Terrain);
         if(nearShadow(a.position) && nearShadow(b.position) && nearShadow(c.position)) {
             mesh.casters.push_back({a.position,b.position,c.position});
             mesh.footing.add(a.position,b.position,c.position,{a.snowDepth,b.snowDepth,c.snowDepth});

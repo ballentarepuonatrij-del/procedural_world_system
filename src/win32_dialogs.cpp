@@ -35,6 +35,7 @@ namespace {
 constexpr int moduleId=100,gridId=moduleId+moduleCount,volumeId=gridId+1,volumeTextId=gridId+2,interfaceId=gridId+3,skyId=gridId+4,shadowsId=gridId+5;
 constexpr int gammaId=220,brightnessId=221,gammaTextId=222,brightnessTextId=223,soundId=225,resetId=226,tabId=300,statusId=301,saveId=400,loadId=420,slotTextId=440,loadedResult=10,experimentResult=11;
 constexpr int groupId=470,timeId=471,timeTextId=472,clearExperimentsId=473,experimentId=500;
+constexpr int crosshairId=227,surfaceInfoId=228;
 constexpr int experimentPage=6;
 constexpr int moduleRows=(moduleCount+1)/2;
 struct DialogData {
@@ -50,6 +51,8 @@ Preferences readControls(HWND dialog,const DialogData& data) {
     for(unsigned i=0;i<moduleCount;++i) next.modules.set(static_cast<Module>(i),IsDlgButtonChecked(dialog,moduleId+static_cast<int>(i))==BST_CHECKED);
     next.grid=IsDlgButtonChecked(dialog,gridId)==BST_CHECKED;
     next.interfaceVisible=IsDlgButtonChecked(dialog,interfaceId)==BST_CHECKED;
+    next.crosshair=IsDlgButtonChecked(dialog,crosshairId)==BST_CHECKED;
+    next.surfaceInfo=IsDlgButtonChecked(dialog,surfaceInfoId)==BST_CHECKED;
     next.sky=IsDlgButtonChecked(dialog,skyId)==BST_CHECKED;next.shadows=IsDlgButtonChecked(dialog,shadowsId)==BST_CHECKED;
     next.volume=static_cast<unsigned>(SendDlgItemMessageW(dialog,volumeId,TBM_GETPOS,0,0));
     next.gamma=static_cast<unsigned>(SendDlgItemMessageW(dialog,gammaId,TBM_GETPOS,0,0));
@@ -135,7 +138,13 @@ INT_PTR CALLBACK procedure(HWND dialog,UINT message,WPARAM wParam,LPARAM lParam)
             for(unsigned i=0;i<moduleCount;++i) check(2,labels[i],moduleId+static_cast<int>(i),20+static_cast<int>(i/moduleRows)*202,44+static_cast<int>(i%moduleRows)*17,194,data->preferences.modules.requested(static_cast<Module>(i)));
             add(2,L"STATIC",L"Зависимые модули работают, когда включены их основы.\nБазовая планета всегда активна.",0,-1,20,242,390,32);
             check(3,L"Показывать интерфейс (Alt+Z)",interfaceId,20,46,390,data->preferences.interfaceVisible);
-            add(3,L"STATIC",L"H показывает подсказки в мире. Esc открывает меню паузы.",0,-1,20,82,390,40);
+            check(3,L"Перекрестие в центре экрана",crosshairId,20,68,390,data->preferences.crosshair);
+            check(3,L"Показывать объект и расстояние под перекрестием",surfaceInfoId,32,90,378,data->preferences.surfaceInfo);
+            EnableWindow(GetDlgItem(dialog,surfaceInfoId),data->preferences.crosshair);
+            add(3,L"STATIC",L"Перекрестие остаётся на экране при скрытом интерфейсе.\n"
+                L"Точка в центре отмечает поверхность в пределах 32 м.\n"
+                L"На персонаже, созданном по F8, перекрестие становится золотым.",0,-1,20,126,390,55);
+            add(3,L"STATIC",L"H показывает подсказки в мире. Esc открывает меню паузы.",0,-1,20,202,390,40);
             add(4,L"BUTTON",L"Игра и глобус",BS_GROUPBOX,-1,20,42,194,122);
             add(4,L"STATIC",L"Esc — пауза и меню\nAlt+Z — интерфейс\nH — подсказки\n"
                 L"F5 — быстрое сохранение\nF9 — быстрая загрузка\n\n"
@@ -197,6 +206,8 @@ INT_PTR CALLBACK procedure(HWND dialog,UINT message,WPARAM wParam,LPARAM lParam)
             const int id=LOWORD(wParam);
             if(id==groupId && HIWORD(wParam)==CBN_SELCHANGE) {page(dialog,*data);return TRUE;}
             if(HIWORD(wParam)==BN_CLICKED) {
+                if(id==crosshairId) EnableWindow(GetDlgItem(dialog,surfaceInfoId),IsDlgButtonChecked(dialog,crosshairId)==BST_CHECKED);
+                if(id==interfaceId || id==crosshairId || id==surfaceInfoId) {requestPreview(dialog,*data);return TRUE;}
                 if(id>=moduleId && id<moduleId+static_cast<int>(moduleCount)) timeRange(dialog,*data,timeValue(dialog,*data));
                 if(id==clearExperimentsId || (id>=experimentId && id<experimentId+static_cast<int>(data->actions.experiments.size()))) {
                     data->actions.commit(readControls(dialog,*data),timeValue(dialog,*data));

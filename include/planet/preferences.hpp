@@ -7,6 +7,7 @@ namespace planet {
 struct Preferences {
     Modules modules;
     bool grid=false,interfaceVisible=true;
+    bool crosshair=true,surfaceInfo=false;
     bool sky=true,shadows=true;
     unsigned volume=55;
     unsigned gamma=100,brightness=100;

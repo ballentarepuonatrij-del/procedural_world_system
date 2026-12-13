@@ -306,6 +306,7 @@ public:
         view_.seconds+=simulation_.global.elapsed();view_.weatherLayer=options_.weatherLayer;view_.surfaceStyle=options_.surfaceStyle;
         view_.volume=options_.volume;view_.gamma=options_.preferences.gamma;view_.brightness=options_.preferences.brightness;
         view_.interfaceVisible=options_.preferences.interfaceVisible;
+        view_.crosshair=options_.preferences.crosshair;view_.surfaceInfo=options_.preferences.surfaceInfo;
         view_.foliageEnabled=options_.foliage;view_.causticsEnabled=options_.caustics;view_.skyEnabled=options_.sky;view_.shadowsEnabled=options_.shadows;
         view_.paused=options_.paused; view_.windTracers=options_.windTracers; view_.headlamp=options_.headlamp;
         if(loaded) {restoreSession(*loaded,slot);return;}
@@ -500,6 +501,16 @@ public:
         if(!options_.report.empty()) {
             std::ofstream out(options_.report);
             if(!out) throw std::runtime_error("Cannot open smoke report");
+            const auto& hit=renderer_->surfaceHit();
+            out << "crosshair_visible=" << (view_.crosshair && !view_.globe)
+                << "\nsurface_info_visible=" << (view_.surfaceInfo && hit.has_value())
+                << "\nsurface_kind=" << (hit ? surfaceName(hit->kind) : "NONE")
+                << "\nsurface_distance_m=" << (hit ? hit->distance : -1.) << '\n';
+            if(hit) {
+                out << "surface_id=" << hit->id << std::setprecision(16)
+                    << "\nsurface_point=" << hit->point.x << ' ' << hit->point.y << ' ' << hit->point.z
+                    << "\nsurface_normal=" << hit->normal.x << ' ' << hit->normal.y << ' ' << hit->normal.z << std::setprecision(6) << '\n';
+            }
             if(view_.weatherLayer==WeatherLayer::Geology) {
                 const auto field=observeGeology(world_,explorer_,simulation_.water,view_);
                 const auto& column=field.column;const auto& t=column.tectonics;
@@ -672,6 +683,7 @@ private:
     Preferences currentPreferences() const {
         Preferences p;p.modules=world_.modules();p.grid=view_.surfaceStyle==SurfaceStyle::Grid;
         p.interfaceVisible=view_.interfaceVisible;p.volume=static_cast<unsigned>(std::lround(view_.volume*100));
+        p.crosshair=view_.crosshair;p.surfaceInfo=view_.surfaceInfo;
         p.sky=view_.skyEnabled;p.shadows=view_.shadowsEnabled;p.gamma=view_.gamma;p.brightness=view_.brightness;
         p.seed=options_.preferences.seed;return p;
     }
@@ -689,6 +701,7 @@ private:
     void applyDisplay(const Preferences& next) {
         view_.surfaceStyle=next.grid ? SurfaceStyle::Grid : SurfaceStyle::Natural;
         view_.interfaceVisible=next.interfaceVisible;view_.volume=next.volume/100.0;
+        view_.crosshair=next.crosshair;view_.surfaceInfo=next.surfaceInfo;
         view_.skyEnabled=next.sky;view_.shadowsEnabled=next.shadows;view_.gamma=next.gamma;view_.brightness=next.brightness;
     }
     SessionState sessionState() const {

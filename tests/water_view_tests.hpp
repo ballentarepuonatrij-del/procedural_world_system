@@ -1,4 +1,13 @@
 void registerWaterViewTests() {
+    test("water_view","Crosshair classifies ice at the visible point and can see the underside",[] {
+        for(bool below:{true,false}) for(double x:{.1,.8}) {
+            const double side=below ? -1. : 1.;
+            SurfaceRay ray({x,side,.05},{0,-side,0},.08);
+            ray.consider({0,0,0},{1,0,0},{0,0,1},SurfaceKind::Water,0,{0,1,0});
+            require(ray.closest() && ray.closest()->kind==(x<.5 ? SurfaceKind::Water : SurfaceKind::Ice),"Interpolate cover");
+            near(ray.closest()->normal.y,side,1e-12,"Normal is oriented towards the camera");
+        }
+    });
     test("water_view","Shore phase matches the sinusoid across quadrants and large offsets",[] {
         ShoreWaves shore{};shore.height=.4;shore.origin={1,0,0};
         auto& band=shore.bands[0];band.weight=1;band.previousCos=std::cos(.72);band.previousSin=std::sin(.72);

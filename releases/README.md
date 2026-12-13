@@ -1,4 +1,12 @@
-# Скачать PlanetLab 0.48.0
+# Скачать PlanetLab 0.49.0
+
+Перекрестие отмечает ближайшую поверхность в пределах 32 м. На персонаже по **F8** оно становится золотым. В **Esc → Настройки → Интерфейс** можно включить подпись с объектом и расстоянием или убрать перекрестие. Действия персонажа пока остаются прежними.
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.49.0-win64.zip) · [Исходники и решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.49.0-source.zip) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+[Видео из игры](images/crosshair-0.49.0.mp4) · [Снимок с подписью](images/crosshair-0.49.0.png)
+
+## Пассивный противник в 0.48.0
 
 Нажмите **F8** на земле. Впереди появится один пассивный противник. Его можно обойти, он останется на месте. Повторное нажатие перенесёт его перед вами. В сохранение персонаж не попадает. Реакции на удары пока нет.
 

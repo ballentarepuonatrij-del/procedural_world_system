@@ -7,6 +7,7 @@
 namespace planet {
 Explorer::Explorer(const World& world) { teleport(world,world.findLand()); }
 void Explorer::teleport(const World& world, Vec3 position,const Hydrology* water) {
+    clearOpponent();
     up_ = normalized(position); heading_ = north(up_); pitch_ = 0;
     altitude_ = (water ? water->ground(world,up_) : world.surface(up_)) + eyeHeight;
     if(water) altitude_+=water->snow.walkingDepth(up_);
@@ -133,6 +134,8 @@ void Explorer::step(const World& world, const Input& input, double dt,const Hydr
     Vec3 travel=velocity*dt;
     if(!flying && !underground_ && length(travel)>0)
         travel=contacts_->constrain(up_,travel,altitude_-eyeHeight,eyeHeight,grounded_ && !swimming_);
+    if(!flying && opponent_ && opponent_->underground==underground_)
+        travel=opponent_->constrain(up_,altitude_-eyeHeight,world.config().radius,travel);
     const double angle = length(travel)/(world.config().radius+altitude_);
     if (angle > 0) {
         const Vec3 axis = normalized(cross(up_,travel));

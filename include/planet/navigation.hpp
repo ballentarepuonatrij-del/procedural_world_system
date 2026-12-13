@@ -8,12 +8,24 @@ class Hydrology;
 class WaterMotion;
 struct LiquidSample;
 struct Input { double forward{}, right{}, vertical{}; bool sprint{}, jump{}; };
+// One temporary actor in planet coordinates. Changing the view or streaming a
+// new terrain patch must not move it. Not part of the saved world.
+struct PassiveOpponent {
+    Vec3 up,forward;
+    double elevation;
+    bool underground;
+    Vec3 position(double radius) const {return up*(radius+elevation);}
+    Vec3 constrain(Vec3 observer,double feet,double radius,Vec3 travel) const;
+};
 class Explorer {
     friend class StateCodec;
 public:
     explicit Explorer(const World& world);
     void update(const World& world, const Input& input, double dt,const Hydrology* water=nullptr,const WaterMotion* motion=nullptr,const Flora* flora=nullptr,bool wavesMoving=true);
     bool toggleCaveRope(const World& world);
+    bool placeOpponent(const World& world,const Hydrology* water=nullptr,const Flora* flora=nullptr);
+    const std::optional<PassiveOpponent>& opponent() const {return opponent_;}
+    void clearOpponent() {opponent_.reset();}
     const CaveSite* nearbyCave() const { return cave_ ? &*cave_ : nullptr; }
     bool onCaveRope() const { return ropeDistance_>=0; }
     bool handsFree() const {return !flying && !swimming_ && !onCaveRope();}
@@ -52,6 +64,7 @@ private:
     double obstacleFloraDay_=-1;
     bool obstacleYoung_=false;
     std::optional<CaveSite> cave_;
+    std::optional<PassiveOpponent> opponent_;
     double ropeDistance_=-1;
     Vec3 up_, heading_;
     Vec3 swimVelocity_{},swimDrive_{};

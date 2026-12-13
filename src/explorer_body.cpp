@@ -250,6 +250,23 @@ ExplorerPose ExplorerGait::update(const BodyFrame& frame,double seconds,const Bo
     return pose;
 }
 
+ExplorerPose standingOpponent(const BodyFrame& frame,double time,const BodySurface& surface) {
+    // A replacement is a fresh stance, even when the new position is less
+    // than a stride away. Both boots use the same fitting as the explorer.
+    auto pose=ExplorerGait{}.update({frame.eye,frame.up,frame.forward},0,surface);
+    const double inhale=std::sin(time*1.57),sway=std::sin(time*.88);
+    for(int i=0;i<2;++i) {
+        const double side=i ? 1. : -1.;
+        const auto shoulder=pose.pelvis+Vec3{side*.207+.005*sway,.471+.004*inhale,-.025-.003*inhale};
+        const auto elbow=shoulder+normalized({side*.051,-.30,.034})*.305;
+        const auto fore=normalized({side*.008,-.25,-.096+side*.012+.005*sway});
+        pose.shoulder[i]=shoulder;pose.elbow[i]=elbow;pose.wrist[i]=elbow+fore*.272;
+        pose.hands[i].forward=fore;
+        pose.hands[i].dorsal=normalized(tangent({side,0,-.25},fore));
+    }
+    return pose;
+}
+
 namespace {
 constexpr double upperArm=.305,forearm=.272;
 Vec3 blend(Vec3 a,Vec3 b,double t) {return a+(b-a)*t;}

@@ -206,9 +206,76 @@ void boot(std::vector<BodyFace>& mesh,const BootPose& b) {
         ring(.084,.96,.95,.95,.008),ring(.122,.90,.91,.65,-.014),ring(.158,.87,.85,.34,0),ring(.202,.88,.85,.31,0)},
         std::array{tread,welt,leather,leather,leather,welt});
 }
+
+constexpr Color madder{.68f,.18f,.095f},hem{.38f,.072f,.044f},linen{.92f,.72f,.41f},
+    brass{.93f,.57f,.19f},wool{.30f,.223f,.16f};
+void opponentHead(std::vector<BodyFace>& mesh,Vec3 chest) {
+    constexpr Color hair{.15f,.083f,.052f},lock{.22f,.122f,.064f},brow{.092f,.050f,.034f},
+        eye{.86f,.76f,.61f},lip{.51f,.245f,.168f};
+    const auto origin=chest+Vec3{0,0,-.045};
+    const auto cut=[&](double y,double z,double w,double d){return oval(origin+Vec3{0,y,z},w,d);};
+    loft(mesh,std::array{cut(.011,.050,.073,.070),cut(.120,.023,.059,.059),
+        cut(.148,-.004,.077,.096),cut(.204,-.004,.090,.105),cut(.228,.000,.088,.103),
+        cut(.249,-.002,.092,.109),cut(.311,.008,.088,.101),cut(.351,.016,.063,.071)},
+        std::array{skin,skin,skin,skin,skin,skin,skin},true);
+    // The bridge and tip have separate sections so the profile reads from the side.
+    loft(mesh,std::array{cut(.177,-.108,.014,.010),cut(.189,-.115,.019,.022),
+        cut(.202,-.113,.012,.022),cut(.246,-.105,.010,.008)},std::array{knuckle,skin,skin},true);
+    const auto detail=[&](Vec3 p,double w,double h,double d,Color c,double tilt=0.) {
+        const auto band=[&](double level,double scale) {
+            auto ring=oval(origin+p+Vec3{0,level*h,0},w*scale,d*scale);
+            for(auto& v:ring) v.y+=(v.x-origin.x-p.x)*tilt;
+            return ring;
+        };
+        loft(mesh,std::array{band(-1,.35),band(0,1),band(1,.35)},std::array{c,c},true);
+    };
+    for(double side:{-1.,1.}) {
+        detail({side*.088,.201,.002},.016,.036,.023,knuckle);
+        detail({side*.035,.224,-.095},.019,.0065,.008,eye,side*.08);
+        detail({side*.036,.225,-.102},.006,.006,.003,brow);
+        detail({side*.037,.242,-.102},.026,.005,.009,brow,side*.086);
+    }
+    // Raise the sides of the beard towards the ears, leaving the cheeks clear.
+    auto cheeks=cut(.163,-.009,.088,.104);
+    for(auto& v:cheeks) v.y+=.078*smoothstep(.054,.09,std::abs(v.x-origin.x));
+    loft(mesh,std::array{cut(.079,-.055,.035,.038),cut(.106,-.035,.069,.077),
+        cut(.144,-.016,.086,.102),cheeks},std::array{hair,lock,hair},true);
+    detail({0,.150,-.117},.027,.005,.004,lip);
+    for(double side:{-1.,1.}) detail({side*.021,.164,-.113},.025,.010,.010,hair,-side*.22);
+    auto nape=cut(.267,.014,.100,.121);
+    for(auto& v:nape) v.y-=.151*smoothstep(-.075,.062,v.z-origin.z);
+    loft(mesh,std::array{nape,cut(.273,.010,.102,.127),cut(.281,.010,.103,.128),
+        cut(.300,.010,.102,.126),cut(.306,.010,.101,.125),cut(.327,.011,.097,.119),
+        cut(.355,.018,.079,.094),cut(.373,.024,.044,.058)},
+        std::array{hair,hem,brass,hem,hair,lock,hair},true);
 }
-void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
+void tunic(std::vector<BodyFace>& mesh,Vec3 hip,Vec3 chest) {
+    // Let the lower edge follow the forward bend of the thighs on a slope.
+    const auto waist=[&](double y,double w,double d) {
+        return oval(hip+Vec3{0,y,-.040*smoothstep(0,.17,-y)},w,d);
+    };
+    const auto top=[&](double y,double w,double d){return oval(chest+Vec3{0,y,0},w,d);};
+    loft(mesh,std::array{waist(-.168,.244,.204),waist(-.155,.244,.203),waist(-.141,.241,.201),
+        waist(-.129,.239,.199),waist(-.018,.218,.180),waist(.077,.179,.137),
+        waist(.088,.185,.144),waist(.149,.185,.144),waist(.160,.178,.139),
+        top(-.228,.197,.154),top(-.106,.227,.157),top(-.031,.247,.155),
+        top(.016,.220,.124),top(.037,.131,.102),top(.043,.112,.096),top(.052,.085,.081)},
+        std::array{hem,linen,hem,madder,madder,brass,welt,brass,madder,madder,madder,madder,madder,hem,linen});
+    // Small stamped discs on the belt and at the shoulder.
+    const auto clasp=[&](Vec3 p,double r) {
+        const auto disc=[&](double z,double width) {
+            return section<12>(p+Vec3{0,0,z},{0,0,-1},vertical,r*width,r*width);
+        };
+        loft(mesh,std::array{disc(.018,.85),disc(0,1),disc(-.006,.82),disc(-.009,.62),disc(-.014,.29)},
+            std::array{leather,brass,welt,brass});
+    };
+    clasp(hip+Vec3{0,.118,-.145},.048);
+    clasp(chest+Vec3{-.134,-.050,-.132},.038);
+}
+}
+void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh,BodyStyle style) {
     mesh.clear();if(!p.visible) return;mesh.reserve(6600);
+    const bool opponent=style==BodyStyle::Opponent;
     const auto hip=p.pelvis,chest=(p.shoulder[0]+p.shoulder[1])*.5;
     const auto back=cross(p.torsoRight,p.torsoUp);
     const auto attached=[&](Vec3 anchor,auto ring) {
@@ -216,11 +283,13 @@ void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
         return ring;
     };
     const auto seat=[&](double y,double w,double d){return attached(hip,oval({0,y,0},w,d));};
-    loft(mesh,std::array{seat(-.092,.167,.110),seat(0,.181,.133),seat(.112,.155,.112)},std::array{pants,pants});
+    const Color cloth=opponent ? wool : pants;
+    loft(mesh,std::array{seat(-.092,.167,.110),seat(0,.181,.133),seat(.112,.155,.112)},std::array{cloth,cloth});
     const auto jacketAt=[&](Vec3 anchor,double y,double z,double w,double d) {
         return attached(anchor,jacketRing({0,y,z},w,d));
     };
-    loft(mesh,std::array{jacketAt(hip,.069,0,.181,.135),jacketAt(hip,.102,0,.189,.143),
+    if(opponent) tunic(mesh,hip,chest);
+    else loft(mesh,std::array{jacketAt(hip,.069,0,.181,.135),jacketAt(hip,.102,0,.189,.143),
         jacketAt(hip,.168,.003,.187,.149),jacketAt(chest,-.164,-.010,.209,.161),
         jacketAt(chest,-.052,0,.243,.158),jacketAt(chest,.003,.005,.202,.123),
         jacketAt(chest,.040,.009,.092,.084),jacketAt(chest,.057,.012,.087,.079)},
@@ -230,8 +299,8 @@ void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
         const auto lower=normalized(k-a),upper=normalized(h-k),bend=normalized(upper+lower);
         loft(mesh,std::array{oval(a+lower*.060,.070,.075,lower),oval(a+lower*.085,.081,.086,lower),
             oval(a+(k-a)*.53,.079,.089,lower),oval(k-lower*.065,.073,.082,bend),oval(k,.081,.085,bend),
-            oval(k+(h-k)*.57,.092,.106,upper),oval(h,.100,.121,upper)},
-            std::array{denim,pants,pants,pants,pants,pants});
+            oval(k+(h-k)*.57,.092,.106,upper),oval(h,opponent ? .077 : .100,opponent ? .087 : .121,upper)},
+            std::array{opponent ? welt : denim,cloth,cloth,cloth,cloth,cloth});
         boot(mesh,p.boots[i]);
         const auto s=p.shoulder[i],e=p.elbow[i],w=p.wrist[i];
         const auto fore=normalized(e-w),arm=normalized(s-e),elbow=normalized(fore+arm);
@@ -241,7 +310,18 @@ void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
         const auto sleeve=[&](Vec3 center,double width,double depth,Vec3 axis) {
             return section<12>(center,axis,cross(hinge,axis),width,depth);
         };
-        loft(mesh,std::array{sleeve(w-fore*.006,.041,.039,fore),sleeve(w+fore*.006,.043,.042,fore),
+        if(opponent) {
+            loft(mesh,std::array{sleeve(w-fore*.006,.032,.026,fore),sleeve(w+fore*.015,.038,.033,fore),
+                sleeve(w+fore*.023,.041,.036,fore),sleeve(w+fore*.092,.048,.045,fore),
+                sleeve(w+fore*.100,.048,.045,fore),sleeve(e-fore*.088,.055,.055,fore),
+                sleeve(e,.053,.054,elbow),sleeve(e+arm*.088,.067,.067,arm)},
+                std::array{skin,brass,welt,brass,skin,skin,skin});
+            loft(mesh,std::array{sleeve(e+arm*.060,.087,.089,arm),sleeve(e+arm*.073,.087,.089,arm),
+                sleeve(e+arm*.087,.087,.089,arm),sleeve(s-arm*.060,.085,.092,arm),
+                sleeve(s-arm*.026,.071,.082,arm),sleeve(s+arm*.003,.056,.067,arm),
+                sleeve(s+arm*.020+Vec3{i ? -.035 : .035,0,0},.030,.043,arm)},
+                std::array{hem,linen,madder,madder,madder,madder});
+        } else loft(mesh,std::array{sleeve(w-fore*.006,.041,.039,fore),sleeve(w+fore*.006,.043,.042,fore),
             sleeve(w+fore*.046,.046,.045,fore),sleeve(w+fore*.057,.055,.056,fore),
             sleeve(w+fore*.083,.056,.058,fore),sleeve(e-fore*.096,.068,.068,fore),
             sleeve(e+(arm-fore)*.014,.074,.079,elbow),sleeve(e+arm*.098,.076,.077,arm),
@@ -249,6 +329,7 @@ void makeExplorerMesh(const ExplorerPose& p,std::vector<BodyFace>& mesh) {
             std::array{rib,rib,rib,jacket,jacket,jacket,jacket,jacket,jacket,jacket});
         hand(mesh,p,i);
     }
+    if(opponent) {opponentHead(mesh,chest);return;}
     // A complete neck and head cast the explorer's shadow in first person.
     const auto head=[&](double y,double z,double w,double d){return attached(chest,oval({0,y,z},w,d));};
     loft(mesh,std::array{head(.035,.012,.069,.069),head(.122,-.035,.066,.071),

@@ -70,12 +70,13 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
     void clockChanged() {++terrainEpoch_;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;}
-    void invalidate() {explorerPainter_.reset();distantClouds_.invalidate(); dirty_=true;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;materials_.invalidate();waterSurface_.invalidate();grassField_.clear();foliageField_.clear();grassActors_.clear();grassPlayer_.reset();grassWindShort_={};grassWindTall_={};++terrainEpoch_; }
+    void invalidate() {explorerPainter_.reset();opponentPainter_.reset();distantClouds_.invalidate(); dirty_=true;globeDirty_=true;weatherDirty_=true;waterMapDirty_=true;materials_.invalidate();waterSurface_.invalidate();grassField_.clear();foliageField_.clear();grassActors_.clear();grassPlayer_.reset();grassWindShort_={};grassWindTall_={};++terrainEpoch_; }
     void draw(const World& world, const Explorer& explorer, const Simulation& simulation,const ViewState& view,const LiquidSample& liquid);
     void capture(const std::filesystem::path& path, int width, int height) const;
     std::string device() const;
     std::size_t detailCount() const { return detailCount_; }
     const ExplorerPainter& explorerPainter() const {return explorerPainter_;}
+    const ExplorerPainter& opponentPainter() const {return opponentPainter_;}
     std::size_t distantTreeCount() const {return distantTreesDrawn_;}
     std::size_t distantCloudCount() const {return distantCloudCount_;}
     std::size_t horizonTriangles() const {return horizonTriangles_;}
@@ -230,6 +231,7 @@ private:
     CanopyCover canopy_;
     FootingSurface footing_;
     ExplorerPainter explorerPainter_;
+    ExplorerPainter opponentPainter_{BodyStyle::Opponent};
     double canopyAge_=0;
     bool canopyYoung_=false,canopySites_=false;
     bool dirty_=true, globeDirty_=true;

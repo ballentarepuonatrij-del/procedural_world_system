@@ -607,6 +607,10 @@ void Renderer::prepareGrass(const World& world,const Explorer& explorer,const Si
     const double modelDt=view.paused ? 0 : std::min(120.,view.frameSeconds*view.timeScale);
     std::vector<GrassCollider> contacts;contacts.reserve(32);
     contacts.push_back({grassPlayer_.value_or(foot),foot,.45,1.8});
+    if(const auto& actor=explorer.opponent();actor && !actor->underground && length(actor->up-explorer.up())*radius<grassRadius) {
+        const auto position=actor->position(radius);
+        contacts.push_back({position,position,.38,1.8});
+    }
     bool moving=grassPlayer_ && length(foot-*grassPlayer_)>1e-5;grassPlayer_=foot;
     std::unordered_map<std::uint64_t,Vec3> actors;
     if(world.modules().enabled(Module::Fauna)) for(const auto& deer:simulation.fauna.visible(explorer.up(),grassRadius)) {
@@ -691,7 +695,8 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
             });
         }
     }
-    if((!shadowCount_ && deerShadows_.empty() && !explorerPainter_.shadowTriangles()) || dot(sun,shadowSun_)<std::cos(radians(6))) return;
+    if((!shadowCount_ && deerShadows_.empty() && !explorerPainter_.shadowTriangles() && !opponentPainter_.shadowTriangles())
+       || dot(sun,shadowSun_)<std::cos(radians(6))) return;
     shadowsUsed_=true;
     glPushAttrib(GL_ALL_ATTRIB_BITS);
     glDisable(GL_LIGHTING);glDisable(GL_FOG);glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);
@@ -706,7 +711,7 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
     const auto volumes=[&] {
         glCallList(shadows_);glBegin(GL_TRIANGLES);
         for(const auto& t:deerShadows_) for(const auto p:{t.a,t.b,t.c}) glVertex3d(p.x,p.y,p.z);
-        glEnd();explorerPainter_.cast();
+        glEnd();explorerPainter_.cast();opponentPainter_.cast();
     };
     if(stencilOpSeparate_ && stencilWrap_) {
         // Wrapped addition and subtraction commute. Count both faces in one
@@ -728,11 +733,12 @@ void Renderer::drawShadows(Vec3 sun,bool textured) {
     materials_.begin(textured);glCallLists(static_cast<GLsizei>(visibleTerrain_.size()),GL_UNSIGNED_INT,visibleTerrain_.data());materials_.end();glDisable(GL_TEXTURE_2D);
     glLightModeli(GL_LIGHT_MODEL_TWO_SIDE,GL_TRUE);foliagePainter_.draw(grassDraw_.wireframe ? 1 : 0);emitFauna();
     if(explorerPainter_.shadowTriangles()) explorerPainter_.draw();
+    if(opponentPainter_.shadowTriangles()) opponentPainter_.draw();
     grassPainter_.draw(grass_,grassField_,grassDraw_);
     glPopAttrib();
 }
 void Renderer::draw(const World& world,const Explorer& explorer,const Simulation& simulation,const ViewState& view,const LiquidSample& liquid) {
-    if(view.globe) explorerPainter_.reset();
+    if(view.globe) {explorerPainter_.reset();opponentPainter_.reset();}
     timings_={};deerCount_=0;snowCount_=coarseSnowCount_=blowingSnowCount_=0;deerFaces_.clear();deerShadows_.clear();
     opticalTriangles_=dustCount_=0;phenomena_={};phenomenaForcing_={};phenomenaForcing_.enabled=false;
     phenomenaSeconds_=view.seconds;
@@ -942,7 +948,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
         {DrawTimer timer{timings_.foliage};foliagePainter_.draw(wireframe ? 1 : 0);}
         const double radius=world.config().radius;
         const auto origin=anchor_*radius,observerEye=explorer.up()*(radius+explorer.altitude());
-        const auto floorAt=[&](Vec3 point) {
+        const auto contactAt=[&](Vec3 point,double bootElevation,bool checkIce) {
             const auto up=normalized(point);
             const auto p=local(point-origin);
             double y=0,sink=0;
@@ -959,23 +965,38 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
                 }
                 y=dot(up*(radius+h)-origin,anchor_);
             }
-            if(const auto rock=explorer.objectSupport(up,explorer.altitude()-Explorer::eyeHeight+.40)) {
+            if(const auto rock=explorer.objectSupport(up,bootElevation+.40)) {
                 const double rockY=dot(up*(radius+*rock)-origin,anchor_);
                 if(rockY>=y) {y=rockY;sink=0;}
             }
-            if(liquid.ice.cover>0 && !explorer.underground()) {
+            if(checkIce && !explorer.underground()) {
                 const auto wet=liquidAt(world,&water,&simulation.motion,up);
                 const double iceY=dot(up*(radius+wet.surfaceLevel)-origin,anchor_);
-                if(wet.ice.supports && explorer.altitude()-Explorer::eyeHeight>=wet.surfaceLevel-.08 && iceY>=y) {
+                if(wet.ice.supports && bootElevation>=wet.surfaceLevel-.08 && iceY>=y) {
                     y=iceY;sink=0;
                 }
             }
             return BodyContact{origin+east_*p.x+anchor_*y+north_*p.z,sink};
         };
+        const auto floorAt=[&](Vec3 point){return contactAt(point,explorer.altitude()-Explorer::eyeHeight,liquid.ice.cover>0);};
         explorerPainter_.prepare({observerEye,explorer.up(),explorer.horizontalForward(),explorer.grounded(),explorer.swimming(),
             explorer.flying,explorer.swimDrive(),liquid.depth,explorer.stepViewOffset(),explorer.pitch(),view.hands,view.swordMotion},
             view.frameSeconds,floorAt,origin,east_,north_,anchor_,keyLight_.direction,castShadows && !explorer.underground());
-        if(!explorer.underground() || !caveCount_) explorerPainter_.draw();
+        const auto& actor=explorer.opponent();
+        const double actorRange=actor ? length(actor->position(radius)-observerEye) : 0.;
+        if(actor && actor->underground==explorer.underground() && actorRange<120.) {
+            const auto actorFloor=[&](Vec3 point) {
+                // Beyond the local footing grid, use the stored tangent plane
+                // instead of resampling the planet for every point on a boot.
+                if(actorRange>48.) return BodyContact{point+actor->up*dot(actor->position(radius)-point,actor->up)};
+                return contactAt(point,actor->elevation,false);
+            };
+            const auto base=actorFloor(actor->position(radius)).support;
+            // Subpixel shoulder motion need not invalidate the mesh and shadow.
+            opponentPainter_.prepare({base+actor->up*Explorer::eyeHeight,actor->up,actor->forward},
+                actorRange<18. ? view.frameSeconds : 0.,actorFloor,origin,east_,north_,anchor_,keyLight_.direction,castShadows && !actor->underground);
+        } else if(opponentPainter_.triangles()) opponentPainter_.reset();
+        if(!explorer.underground() || !caveCount_) {explorerPainter_.draw();opponentPainter_.draw();}
         prepareFauna(world,explorer,simulation.fauna,castShadows,keyLight_.direction);
         emitFauna();
         {DrawTimer timer{timings_.grass};grassPainter_.draw(grass_,grassField_,grassDraw_);}
@@ -1008,7 +1029,7 @@ void Renderer::draw(const World& world,const Explorer& explorer,const Simulation
                     glEnd();glPopAttrib();
                 }
             }
-            if(explorer.underground()) explorerPainter_.draw();
+            if(explorer.underground()) {explorerPainter_.draw();opponentPainter_.draw();}
             glPopAttrib(); // Restore the outdoor fog and light before the shadow receiver pass.
         }
         if(castShadows)
@@ -1806,7 +1827,8 @@ void Renderer::drawHud(const World& world,const Explorer& explorer,const Simulat
             (view.hands==HandMode::Lowered ? "1 hands   2 sword   F raise" : "1 hands   2 sword   F lower") : "LEFT ALT dive / descend",white);
         text(w-340,h-164,!view.globe && view.hands==HandMode::Sword ?
             "LMB slash / hold thrust   RMB block" : "F2 slower   F3 faster   F4 flight",white);
-        text(w-340,h-143,"F5 quick save   F9 quick load",white);
+        text(w-340,h-143,!view.globe && explorer.handsFree() ?
+            "F5 save   F8 opponent   F9 load" : "F5 quick save   F9 quick load",white);
         text(w-340,h-122,"L headlamp   K shaft line",white);
         text(w-340,h-101,"TAB globe   ESC pause menu",muted);
         text(w-340,h-80,"H hints   ALT+Z interface",mint);

@@ -5,6 +5,7 @@
 namespace planet {
 class ExplorerPainter {
 public:
+    explicit ExplorerPainter(BodyStyle style=BodyStyle::Explorer) : style_(style) {}
     void reset();
     void prepare(const BodyFrame& frame,double seconds,const BodySurface& surface,Vec3 origin,Vec3 east,Vec3 north,
                  Vec3 sceneUp,Vec3 sun,bool shadows);
@@ -17,6 +18,8 @@ public:
 private:
     void drawWithColors(const std::array<float,4>* colors) const;
     struct Vertex {float r,g,b,a,nx,ny,nz,x,y,z;};
+    BodyStyle style_;
+    double idleTime_=0;
     ExplorerGait gait_;
     ExplorerPose pose_{},meshPose_{};
     std::array<double,16> matrix_{};

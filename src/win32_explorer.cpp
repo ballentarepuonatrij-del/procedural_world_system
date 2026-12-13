@@ -26,24 +26,27 @@ bool sameGeometry(const ExplorerPose& a,const ExplorerPose& b) {
 }
 }
 void ExplorerPainter::reset() {
-    gait_.reset();pose_={};meshPose_={};vertices_.clear();casters_.clear();shadowVertices_.clear();
+    idleTime_=0;gait_.reset();pose_={};meshPose_={};vertices_.clear();casters_.clear();shadowVertices_.clear();
 }
 void ExplorerPainter::prepare(const BodyFrame& frame,double seconds,const BodySurface& surface,Vec3 origin,Vec3 east,Vec3 north,
                               Vec3 sceneUp,Vec3 sun,bool shadows) {
     if(frame.flying) {reset();return;}
-    pose_=gait_.update(frame,seconds,surface);
+    if(style_==BodyStyle::Opponent) {
+        idleTime_+=seconds;
+        pose_=standingOpponent(frame,idleTime_,surface);
+    } else pose_=gait_.update(frame,seconds,surface);
     const auto right=normalized(cross(pose_.forward,pose_.up)),back=-pose_.forward;
     const auto local=[&](Vec3 p){return Vec3{dot(p,east),dot(p,sceneUp),dot(p,north)};};
     const auto x=local(right),y=local(pose_.up),z=local(back),t=local(pose_.origin-origin);
     matrix_={x.x,x.y,x.z,0, y.x,y.y,y.z,0, z.x,z.y,z.z,0, t.x,t.y,t.z,1};
     const bool changed=!sameGeometry(pose_,meshPose_);
     if(changed) {
-        makeExplorerMesh(pose_,faces_);vertices_.clear();casters_.clear();
+        makeExplorerMesh(pose_,faces_,style_);vertices_.clear();casters_.clear();
         vertices_.reserve(3*faces_.size());casters_.reserve(faces_.size());
         bronzeStart_=0;
         for(const auto& f:faces_) {
             const auto& v=f.vertices;casters_.push_back({v[0].point,v[1].point,v[2].point});
-            if(f.head) continue;
+            if(f.head && style_==BodyStyle::Explorer) continue;
             if(f.material!=BodyMaterial::Bronze) bronzeStart_+=3;
             for(const auto& point:v) {
                 const auto p=point.point,n=point.normal;

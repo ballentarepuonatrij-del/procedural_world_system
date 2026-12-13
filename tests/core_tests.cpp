@@ -1573,6 +1573,59 @@ void registerTests() {
         e.teleport(w,{1,0,0}); e.look(pi/2,0);
         near(dot(e.horizontalForward(),east(e.up())),1,1e-12,"Mouse right turns east");
     });
+    test("navigation","One passive opponent stays in planet space until replaced or cleared",[] {
+        World w;w.modules().set(Module::Terrain,false);w.modules().set(Module::Ocean,false);
+        const auto radius=w.config().radius;
+        Explorer e(w);
+        for(const auto start:{Vec3{1,0,0},direction(radians(89.99999),radians(133))}) {
+            e.teleport(w,start);
+            require(!e.opponent(),"No test actor in a new location");
+            e.look(.72,-1.2);
+            require(e.placeOpponent(w),"Can place on a clear surface looking down");
+            const auto actor=*e.opponent();
+            near(length(actor.up-start)*radius,3.,1e-6,"Three metres from the player");
+            near(dot(actor.up,actor.forward),0,1e-8,"Tangent facing direction");
+            near(dot(actor.forward,e.horizontalForward()),-1,1e-8,"Faces the player on creation");
+            e.look(pi/2,2.4);e.update(w,{1},.4);
+            near(length(e.opponent()->up-actor.up),0,0,"Turning and moving leave the actor in place");
+            near(length(e.opponent()->forward-actor.forward),0,0,"Does not track the player");
+            e.flying=true;
+            require(!e.placeOpponent(w) && length(e.opponent()->up-actor.up)==0,"Invalid placement preserves the previous actor");
+            e.flying=false;
+            require(e.placeOpponent(w) && length(e.opponent()->up-actor.up)*radius>3.9,"Replaces the actor ahead");
+        }
+        e.clearOpponent();require(!e.opponent(),"Experiment reset clears the actor");
+        e.update(w,{0,0,0,false,true},.1);require(!e.placeOpponent(w),"Cannot place in midair");
+    });
+    test("navigation","Passive actor blocks inward travel and permits walking around it",[] {
+        World w;w.modules().set(Module::Terrain,false);
+        for(bool sprint:{false,true}) {
+            Explorer e(w);e.teleport(w,{1,0,0});
+            require(e.placeOpponent(w),"Clear ground");
+            const auto actor=*e.opponent();
+            e.update(w,{1,0,0,sprint},2.);
+            near(length(e.up()-actor.up)*w.config().radius,.60,.002,"Stops outside the actor");
+            const auto before=e.up();
+            e.update(w,{1,1},.45);
+            require(dot(e.up()-before,east(before))*w.config().radius>.65,"Can slide past");
+            require(length(e.up()-actor.up)*w.config().radius>=.599,"Still separated");
+            e.update(w,{1},1.2);
+            require(dot(e.up()-actor.up,actor.forward)<0,"Can walk behind the actor");
+        }
+    });
+    test("navigation","Opponent placement avoids water and occupied footprints",[] {
+        Config c;c.seaLevel=.75;World wet(c);wet.modules().set(Module::Terrain,false);
+        Explorer wader(wet);wader.teleport(wet,{1,0,0});
+        require(!wader.placeOpponent(wet) && !wader.opponent(),"No actor under standing water");
+        World w;const auto objects=surfaceObjects(w,w.findLand(),180,false);
+        const auto tree=std::find_if(objects.begin(),objects.end(),[](const auto& o){return o.kind==DetailKind::Tree && o.height>3;});
+        require(tree!=objects.end(),"Live tree fixture");
+        Explorer e(w);const auto radius=w.config().radius;
+        e.teleport(w,normalized(tree->up-north(tree->up)*(3/radius)));
+        require(e.placeOpponent(w),"An alternative to the occupied point exists");
+        require(length(e.opponent()->up-tree->up)*radius>tree->collisionRadius()+.4,"Not inside the trunk");
+        require(dot(e.opponent()->forward,e.horizontalForward())<-.8,"Alternative is still ahead");
+    });
     test("navigation","Diagonal speed is normalized",[] {
         World w; w.modules().set(Module::Terrain,false);
         Explorer a(w),b(w); const auto initial=a.up();

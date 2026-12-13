@@ -97,8 +97,10 @@ private:
     bool initialized_=false,moving_=false,supported_=false;
 };
 struct BodyVertex {Vec3 point,normal;};
+enum class BodyStyle { Explorer, Opponent };
 enum class BodyMaterial { Ordinary, Leather, Bronze };
 struct BodyFace {std::array<BodyVertex,3> vertices;Color color;bool head;BodyMaterial material=BodyMaterial::Ordinary;};
 void appendSwordMesh(const ExplorerPose& pose,std::vector<BodyFace>& faces);
-void makeExplorerMesh(const ExplorerPose& pose,std::vector<BodyFace>& faces);
+ExplorerPose standingOpponent(const BodyFrame& frame,double time,const BodySurface& surface);
+void makeExplorerMesh(const ExplorerPose& pose,std::vector<BodyFace>& faces,BodyStyle style=BodyStyle::Explorer);
 }

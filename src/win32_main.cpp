@@ -540,6 +540,11 @@ public:
                 << "\nsword_phase=" << renderer_->explorerPainter().pose().gear.phase
                 << "\nsword_slash=" << view_.swordMotion.slash << "\nsword_thrust=" << view_.swordMotion.thrust
                 << "\nsword_block=" << view_.swordMotion.block
+                << "\nopponent_present=" << explorer_.opponent().has_value()
+                << "\nopponent_distance_m=" << (explorer_.opponent() ?
+                    length(explorer_.up()-explorer_.opponent()->up)*(world_.config().radius+explorer_.opponent()->elevation) : -1.)
+                << "\nopponent_triangles=" << renderer_->opponentPainter().triangles()
+                << "\nopponent_shadow_triangles=" << renderer_->opponentPainter().shadowTriangles()
                 << "\nbody_left_planted=" << renderer_->explorerPainter().pose().boots[0].planted << "\nbody_right_planted=" << renderer_->explorerPainter().pose().boots[1].planted
                 << "\ndetail_objects=" << renderer_->detailCount()
                 << "\ndistant_trees=" << renderer_->distantTreeCount() << "\nhorizon_triangles=" << renderer_->horizonTriangles() << "\ndistant_clouds=" << renderer_->distantCloudCount()
@@ -736,7 +741,10 @@ private:
             renderer_->draw(world_,explorer_,simulation_,view_,eyeWater);SwapBuffers(dc_);
         };
         actions.commit=[&](const Preferences& next,double rate) {
-            savePreferences(options_.settingsPath,next);committed=next;world_.modules()=next.modules;applyDisplay(next);
+            savePreferences(options_.settingsPath,next);
+            for(const auto module:{Module::Terrain,Module::Landforms,Module::Caves,Module::Rivers,Module::InlandWaters})
+                if(next.modules.enabled(module)!=world_.modules().enabled(module)) explorer_.clearOpponent();
+            committed=next;world_.modules()=next.modules;applyDisplay(next);
             simulation_.advance(world_,explorer_.up(),0);
             view_.timeScale=std::min(rate,maximumTimeScale(next.modules));
             renderer_->invalidate();++settingsSaved_;
@@ -992,6 +1000,7 @@ private:
     }
     void resetExperiments() {
         simulation_.resetExperiments();
+        explorer_.clearOpponent();
         view_.phenomenon=Phenomenon::Natural;view_.phenomenonEpoch=0;
         view_.windTracers=false;view_.waterTracers=false;view_.faunaInfo=false;view_.floraInfo=false;
         view_.weatherLayer=WeatherLayer::Clouds;view_.timeScale=1;view_.paused=false;
@@ -1084,6 +1093,13 @@ private:
             break;
         case VK_F5:
             try {saveGame(quickSlot);} catch(const std::exception& error) {modalAction([&]{throw std::runtime_error(error.what());});}
+            break;
+        case VK_F8:
+            if(view_.globe) break;
+            if(!explorer_.grounded() || !explorer_.handsFree()) notice("F8  /  Stand on the ground first");
+            else if(!explorer_.placeOpponent(world_,&simulation_.water,&simulation_.flora))
+                notice("F8  /  No clear ground ahead");
+            else notice("F8  /  Passive opponent placed");
             break;
         case VK_F9: {
             const bool recapture=view_.captured;

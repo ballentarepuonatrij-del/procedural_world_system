@@ -10,6 +10,31 @@ double soleClearance(const ExplorerPose& pose,const BootPose& boot,const BodySur
     return lowest;
 }
 void registerExplorerBodyTests() {
+    test("explorer_body","Passive actor breathes with both soles on the slope and has a visible head",[] {
+        const BodySurface slope=[](Vec3 v) {v.y=.29*v.x+.16*v.z;return v;};
+        const BodyFrame frame{{0,Explorer::eyeHeight,0},{0,1,0},{0,0,-1}};
+        const auto start=standingOpponent(frame,0,slope),next=standingOpponent(frame,1,slope);
+        for(int i=0;i<2;++i) {
+            require(start.boots[i].planted && next.boots[i].planted,"Stationary boots");
+            near(soleClearance(next,next.boots[i],slope),0,1e-8,"Sole meets the slope");
+            near(length(next.boots[i].sole-start.boots[i].sole),0,1e-8,"No drift");
+            require(length(start.shoulder[i]-next.shoulder[i])>.003,"Idle upper body motion");
+            require(next.wrist[i].y<next.pelvis.y && next.hands[i].grip==0,"Arms remain relaxed");
+        }
+        std::vector<BodyFace> faces;
+        makeExplorerMesh(next,faces,BodyStyle::Opponent);
+        unsigned head=0;double highest=0;
+        for(const auto& f:faces) {
+            if(f.head) ++head;
+            require(f.material!=BodyMaterial::Bronze,"Actor has no equipped gear");
+            for(const auto& vertex:f.vertices) {
+                near(length(vertex.normal),1.,1e-7,"Unit normals");
+                require(std::isfinite(length(vertex.point)),"Finite mesh");
+                highest=std::max(highest,vertex.point.y);
+            }
+        }
+        require(head>200 && highest>1.72 && highest<1.90,"Full standing figure");
+    });
     test("explorer_body","Each sole meets the displayed floor through uphill, downhill and lateral travel",[] {
         const Vec3 up{0,1,0},forward{0,0,-1};
         for(const Vec3 slope : {Vec3{},Vec3{.34,0,-.28},Vec3{-.32,0,.25}}) {

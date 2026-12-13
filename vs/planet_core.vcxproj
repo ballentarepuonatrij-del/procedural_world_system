@@ -40,6 +40,7 @@
     <ClCompile Include="..\src\distant_clouds.cpp" />
     <ClCompile Include="..\src\explorer_body.cpp" />
     <ClCompile Include="..\src\explorer_mesh.cpp" />
+    <ClCompile Include="..\src\opponent.cpp" />
     <ClCompile Include="..\src\fauna.cpp" />
     <ClCompile Include="..\src\file_io.cpp" />
     <ClCompile Include="..\src\flora.cpp" />

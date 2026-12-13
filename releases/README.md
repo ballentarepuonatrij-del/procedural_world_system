@@ -1,4 +1,12 @@
-# Скачать PlanetLab 0.47.0
+# Скачать PlanetLab 0.48.0
+
+Нажмите **F8** на земле. Впереди появится один пассивный противник. Его можно обойти, он останется на месте. Повторное нажатие перенесёт его перед вами. В сохранение персонаж не попадает. Реакции на удары пока нет.
+
+[Сборка для Windows 10/11 x64](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.48.0-win64.zip) · [Исходники и решение Visual Studio 2026](https://github.com/ballentarepuonatrij-del/procedural_world_system/raw/refs/heads/main/releases/PlanetLab-0.48.0-source.zip) · [Контрольные суммы SHA-256](SHA256SUMS.txt)
+
+[Видео с демонстрацией F8](images/opponent-0.48.0.mp4) · [Снимок в лесу](images/opponent-0.48.0.png)
+
+## Действия с мечом в 0.47.0
 
 Нажмите **2**, чтобы достать меч. Короткий клик ЛКМ запускает секущий удар, удержание ЛКМ от четверти секунды — один колющий. Удерживайте ПКМ для блока. Движения процедурные и работают на ходу. Расчёта попаданий и урона пока нет.
 
